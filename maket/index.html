@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kitap Alıntıları — maket (kod yok, statik)</title>
+<style>
+:root{--bg:#f6f3ec;--card:#fff;--ink:#23201b;--mut:#7a746a;--line:#e3ddd0;--acc:#3b5b4a;--acc2:#e9efe9;--warn:#fbf1d9}
+*{box-sizing:border-box}
+body{margin:0;background:#d9d4c8;font:17px/1.4 -apple-system,"Segoe UI",system-ui,sans-serif;color:var(--ink)}
+h1{font-size:20px;margin:24px 24px 4px}
+p.lead{margin:0 24px 16px;color:#4b463d;font-size:15px;max-width:900px}
+h2{font-size:15px;margin:28px 24px 10px;color:#4b463d;text-transform:uppercase;letter-spacing:.04em}
+.row{display:flex;gap:24px;padding:0 24px 24px;flex-wrap:wrap;align-items:flex-start}
+.cap{font-size:13px;color:#4b463d;margin:6px 4px 0;max-width:375px}
+.phone{width:375px;height:812px;background:var(--bg);border-radius:34px;border:10px solid #1b1915;position:relative;overflow:hidden;display:flex;flex-direction:column}
+.top{padding:44px 16px 8px;font-weight:700;font-size:20px}
+.body{flex:1;overflow:hidden;padding:0 16px}
+.nav{height:64px;display:flex;border-top:1px solid var(--line);background:var(--card);padding-bottom:8px}
+.nav div{flex:1;display:flex;align-items:center;justify-content:center;min-height:48px;color:var(--mut);font-size:15px}
+.nav .on{color:var(--acc);font-weight:700}
+label{display:block;font-size:14px;color:var(--mut);margin:10px 0 4px}
+.f{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-height:48px;font-size:17px}
+.f.q{min-height:150px;color:var(--ink)}
+.hint{font-size:13px;color:var(--mut);margin-top:4px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.chip{background:var(--acc2);color:var(--acc);border-radius:24px;padding:10px 14px;min-height:48px;display:flex;align-items:center;font-size:15px}
+.chip.tag{background:#eee9dd;color:#4b463d;min-height:36px;padding:6px 12px}
+.btn{background:var(--acc);color:#fff;text-align:center;border-radius:14px;min-height:56px;display:flex;align-items:center;justify-content:center;font-weight:700}
+.btn.sec{background:var(--card);color:var(--acc);border:1px solid var(--acc)}
+.dock{padding:8px 16px 8px;background:var(--bg);border-top:1px solid var(--line)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin:8px 0}
+.card .t{font-weight:700}
+.card .a{color:var(--mut);font-size:14px}
+.card .qt{border-left:3px solid var(--acc);padding-left:10px;margin:8px 0}
+.card .meta{font-size:13px;color:var(--mut)}
+.book{font-size:13px;color:var(--mut);margin:14px 0 2px;text-transform:uppercase;letter-spacing:.04em}
+.notice{background:var(--warn);border-radius:12px;padding:10px 12px;font-size:14px;margin:10px 0}
+.set{background:var(--card);border:1px solid var(--line);border-radius:12px;margin:8px 0}
+.set div{padding:14px 12px;min-height:48px;border-bottom:1px solid var(--line)}
+.set div:last-child{border:0}
+.kb{height:250px;background:#cfd3da;margin:0 -16px;display:flex;align-items:center;justify-content:center;color:#555;font-size:14px}
+.pc{width:1040px;height:620px;background:var(--bg);border:1px solid #1b1915;border-radius:8px;display:flex;overflow:hidden}
+.pc .side{width:260px;border-right:1px solid var(--line);padding:16px;background:#efeadd}
+.pc .main{flex:1;padding:16px 24px;overflow:hidden}
+.pc .bar{background:#1b1915;color:#ddd;font-size:12px;padding:6px 12px;border-radius:8px 8px 0 0;width:1040px}
+.sel{outline:2px solid var(--acc)}
+</style>
+</head>
+<body>
+<h1>Kitap Alıntıları — ekran maketi</h1>
+<p class="lead">Statik çizim, kod yok. Tasarım sayfası v6 kurallarına göre: R17 (tek el, sağ el, alt bölge, ≥48 px hedef, ≥17 px yazı), R14 (silinme uyarısı), R18 (kamera ipucu), R8 (dışa aktarma), R16 (öneriler). Telefon hedefi 375 × 812. Alttaki PC görünümü aynı sayfanın geniş pencerede hali: ayrı bir arayüz yok.</p>
+
+<h2>Telefon (Safari / Ana Ekran uygulaması)</h2>
+<div class="row">
+
+<div>
+<div class="phone">
+  <div class="top">Yeni alıntı</div>
+  <div class="body">
+    <label>Alıntı</label>
+    <div class="f q">Suç, bir hastalık değildir; ceza onun tek ilacı da…</div>
+    <div class="hint">Kameradan metin: klavyedeki simgeye bas. Simge yoksa Notlar'da tara, buraya yapıştır.</div>
+    <div style="display:flex;gap:8px;margin-top:8px"><div class="chip" style="flex:1;justify-content:center">Satırları birleştir</div><div class="chip tag" style="min-height:48px;color:var(--mut)">Geri al</div></div>
+    <label>Kitap</label>
+    <div class="f">Suç ve</div>
+    <label>Yazar</label>
+    <div class="f">Dostoyevski</div>
+    <label>Sayfa</label>
+    <div class="f">112</div>
+  </div>
+  <div class="dock">
+    <div class="chips"><div class="chip">Suç ve Ceza</div><div class="chip">Suçlular</div></div>
+    <div class="btn">Kaydet</div>
+  </div>
+  <div class="nav"><div class="on">Yeni</div><div>Liste</div><div>Ayarlar</div></div>
+</div>
+<div class="cap"><b>1 · Yeni.</b> Alıntı alanı en üstte, Kaydet tam genişlik ve altta. Öneri çipleri Kaydet'in hemen üstünde (R16): bir çipe basınca yazar da dolar. Tarih ve etiket alanları aşağı kaydırınca. <b>Satırları birleştir</b> (R25): tarama satır sonlarını tek boşluğa çevirir, paragraf boşluğunu korur, "ya-⏎zar" → "yazar"; Geri al eski metni getirir.</div>
+</div>
+
+<div>
+<div class="phone">
+  <div class="top">Liste</div>
+  <div class="body">
+    <div class="chips" style="margin-top:0"><div class="chip tag">#Felsefe</div><div class="chip tag">#Ahlak</div><div class="chip tag">#Yol</div></div>
+    <div class="book">Dostoyevski · Suç ve Ceza</div>
+    <div class="card">
+      <div class="qt">Suç, bir hastalık değildir; ceza onun tek ilacı da…</div>
+      <div class="a">s. 112</div>
+      <div class="chips" style="margin:6px 0 0"><div class="chip tag">#Felsefe</div><div class="chip tag">#Ahlak</div></div>
+      <div class="meta">8 Aralık 2026</div>
+    </div>
+    <div class="book">Hesse · Siddhartha</div>
+    <div class="card">
+      <div class="t">Not</div>
+      <div>Nehirden öğrenmek: dinlemek.</div>
+      <div class="chips" style="margin:6px 0 0"><div class="chip tag">#Yol</div></div>
+      <div class="meta">3 Aralık 2026</div>
+    </div>
+  </div>
+  <div class="dock">
+    <div class="f" style="margin-bottom:8px">Ara…</div>
+    <div class="btn sec">Dışa aktar (2 alıntı)</div>
+  </div>
+  <div class="nav"><div>Yeni</div><div class="on">Liste</div><div>Ayarlar</div></div>
+</div>
+<div class="cap"><b>2 · Liste.</b> Yeniden eskiye. Kitaba göre başlıklı (aranan kısım alt çubukta, 13.7). Etiketi tıklayınca liste süzülür; arama kelimesiyle birlikte AND. Dışa aktar o an görünen kapsamı verir; boşsa "Dışa aktarılacak alıntı yok".</div>
+</div>
+
+<div>
+<div class="phone">
+  <div class="top">Ayarlar</div>
+  <div class="body">
+    <div class="notice">Kayıtlar yalnız bu telefonda. Safari 7 gün hiç açılmazsa silebilir; dışa aktarıp yedekle.</div>
+    <div class="set">
+      <div>Hepsini Markdown olarak dışa aktar</div>
+      <div>Hepsini JSON olarak dışa aktar</div>
+      <div>İçe aktar (JSON)</div>
+    </div>
+    <div class="set">
+      <div>Kayıt sayısı <span style="float:right;color:var(--mut)">2</span></div>
+      <div>Sürüm <span style="float:right;color:var(--mut)">1</span></div>
+    </div>
+  </div>
+  <div class="nav"><div>Yeni</div><div>Liste</div><div class="on">Ayarlar</div></div>
+</div>
+<div class="cap"><b>3 · Ayarlar.</b> R14 uyarısı her zaman burada, ayrıca liste boşken. Yedek = dışa aktarma. Bozuk kayıt durumunda "Kayıt dosyası bozuk" ve ham metni dışa aktaran düğme burada çıkar.</div>
+</div>
+
+<div>
+<div class="phone">
+  <div class="top">Dışa aktar</div>
+  <div class="body">
+    <label>Markdown (kopyalanabilir)</label>
+    <div class="card" style="font:14px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap">&gt; Suç, bir hastalık değildir;
+&gt; ceza onun tek ilacı da…
+— Dostoyevski, *Suç ve Ceza*, s. 112
+#Felsefe #Ahlak
+
+— *Siddhartha*
+Not: Nehirden öğrenmek: dinlemek.
+#Yol</div>
+  </div>
+  <div class="dock">
+    <div class="btn" style="margin-bottom:8px">Kopyala</div>
+    <div class="btn sec">Kapat</div>
+  </div>
+</div>
+<div class="cap"><b>4 · Dışa aktarma.</b> R8 biçimi. Kapat altta (X yok, R17f). Paylaş düğmesi yalnız tarayıcı destekliyorsa (U4); Kopyala her zaman.</div>
+</div>
+
+</div>
+
+<h2>PC (aynı sayfa, localhost:8080, geniş pencere)</h2>
+<div class="row" style="flex-direction:column;gap:0">
+<div class="bar">localhost:8080</div>
+<div class="pc">
+  <div class="side">
+    <div style="font-weight:700;margin-bottom:10px">Kitap Alıntıları</div>
+    <div class="f" style="margin-bottom:10px">Ara…</div>
+    <div class="chips"><div class="chip tag">#Felsefe</div><div class="chip tag">#Ahlak</div><div class="chip tag">#Yol</div></div>
+    <div class="book">Dostoyevski · Suç ve Ceza (1)</div>
+    <div class="book">Hesse · Siddhartha (1)</div>
+    <div style="margin-top:24px"><div class="btn" style="min-height:48px">Yeni alıntı</div><div class="btn sec" style="min-height:48px;margin-top:8px">Dışa aktar</div></div>
+  </div>
+  <div class="main">
+    <div class="card sel">
+      <div class="qt">Suç, bir hastalık değildir; ceza onun tek ilacı da…</div>
+      <div class="t">Suç ve Ceza <span class="a">· Dostoyevski · s. 112</span></div>
+      <div class="chips" style="margin:6px 0 0"><div class="chip tag">#Felsefe</div><div class="chip tag">#Ahlak</div></div>
+      <div class="meta">8 Aralık 2026</div>
+    </div>
+    <div class="card">
+      <div class="t">Siddhartha <span class="a">· Hesse</span></div>
+      <div>Not: Nehirden öğrenmek: dinlemek.</div>
+      <div class="meta">3 Aralık 2026</div>
+    </div>
+    <div class="notice">Kayıtlar yalnız bu telefonda. Safari 7 gün hiç açılmazsa silebilir; dışa aktarıp yedekle. (PC'de: tarayıcı verisi silinirse kayıt gider; dışa aktar.)</div>
+  </div>
+</div>
+<div class="cap" style="max-width:1040px"><b>5 · PC.</b> Hedef telefon; PC görünümü yalnız test içindir (kullanici.md §4). Aynı kurallar, yalnızca iki sütun. Tasarım sayfasında ayrı bir PC arayüzü yok; eklemek istersen yeni madde olur.</div>
+</div>
+</body>
+</html>
