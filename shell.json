@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "files": [
+    "./",
+    "./index.html",
+    "./app.js",
+    "./style.css",
+    "./manifest.webmanifest",
+    "./icon-192.png",
+    "./icon-512.png",
+    "./src/books.js",
+    "./src/export.js",
+    "./src/format.js",
+    "./src/ids.js",
+    "./src/lines.js",
+    "./src/search.js",
+    "./src/store.js",
+    "./src/suggest.js",
+    "./src/tags.js"
+  ]
+}
