@@ -6,7 +6,7 @@ Book-quote app (job A-local): local logic and a PWA, no network. Design page: jo
 
 1. `git config core.hooksPath scripts/hooks`
 2. Make the term list (one term per line, outside this repository) and run `git config kitap.termlist <path to that file>`. Without it the hooks and the privacy test FAIL.
-3. `git config kitap.identity "<author name> <author address>"` and set `user.name` / `user.email` to the same pair. The hooks refuse a commit by any other author.
+3. `git config user.name local` and `git config user.email <the fixed local address>` (the hooks accept only that author; see `AUTHOR` in `scripts/privacy-scan.mjs`).
 
 ## Run and test
 

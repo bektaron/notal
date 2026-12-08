@@ -12,7 +12,7 @@ label{display:block;font-size:14px;color:var(--mut);margin:12px 0 4px}
 .f,input,textarea{font:inherit;font-size:17px}
 .f{width:100%;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-height:48px;color:var(--ink)}
 textarea.q{min-height:150px}
-textarea.exp{min-height:60vh;font:14px/1.5 ui-monospace,Consolas,monospace}
+textarea.exp{min-height:60vh;font:17px/1.5 ui-monospace,Consolas,monospace}
 .hint{font-size:13px;color:var(--mut);margin-top:4px}
 .row2{display:flex;gap:8px;margin-top:8px}.grow{flex:1;justify-content:center}
 .chips{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}

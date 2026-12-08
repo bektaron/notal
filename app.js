@@ -26,6 +26,7 @@ function today() {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 function niceDate(s) {
+  if (typeof s !== 'string') return '';
   const [y, m, d] = s.split('-').map(Number);
   return m >= 1 && m <= 12 ? `${d} ${MONTHS[m - 1]} ${y}` : s;
 }
@@ -90,7 +91,7 @@ function render() {
 }
 
 function go(screen) {
-  if (screen === 'yeni' && S.screen === 'yeni' && S.editId) { S.editId = null; S.form = blank(); }
+  if (S.editId) { S.editId = null; S.form = blank(); } // leaving or re-tapping the edit screen cancels the edit
   S.screen = screen;
   S.msg = '';
   render();
@@ -133,6 +134,7 @@ function yeni(body, dock) {
   }
   const undoBtn = tap({ class: 'chip tag', onclick: () => { if (S.undo !== null) { quote.value = S.undo; f.quote = S.undo; S.undo = null; } } }, 'Geri al');
   body.append(
+    allQuotes().length === 0 ? h('div', { class: 'notice' }, NOTICE_R14) : '', // R14: first open, empty store
     field('Alıntı', quote),
     h('div', { class: 'hint' }, HINT_R18),
     h('div', { class: 'row2' },
@@ -201,7 +203,7 @@ function liste(body, dock) {
 }
 
 function ayarlar(body) {
-  const file = h('input', { type: 'file', accept: 'application/json,.json', class: 'file', onchange: importFile });
+  const file = h('input', { type: 'file', accept: 'application/json,.json', class: 'file', 'data-tap': '', onchange: importFile });
   const s = store.snapshot();
   body.append(
     h('div', { class: 'notice' }, NOTICE_R14),
@@ -222,7 +224,7 @@ async function importFile(e) {
   if (p.status !== 'ok') S.msg = 'İçe aktarılamadı';
   else {
     const r = store.importQuotes(p.quotes);
-    S.msg = r.ok ? `${r.added} alıntı eklendi` : 'Kaydedilemedi: yer yok; dışa aktar';
+    S.msg = r.ok ? `${r.added} alıntı eklendi` + (r.rejected ? `, ${r.rejected} okunamadı` : '') : 'Kaydedilemedi: yer yok; dışa aktar';
   }
   render();
 }
@@ -246,7 +248,7 @@ function flash(text) {
 function modalView() {
   const m = S.modal;
   const text = m.raw ?? (m.fmt === 'json' ? toJson(m.list) : toMarkdown(m.list));
-  const area = h('textarea', { class: 'f exp', readonly: true });
+  const area = h('textarea', { class: 'f exp', readonly: true, 'data-tap': '' });
   area.value = text;
   const err = h('div', { class: 'msg' });
   const copy = tap({ class: 'btn', onclick: async () => {

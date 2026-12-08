@@ -8,7 +8,7 @@
 //   4. Runs of spaces and tabs inside a line become one space; the ends are trimmed.
 export function joinLines(text) {
   const t = String(text ?? '').replace(/\r\n?/g, '\n');
-  const joined = t.replace(/(\p{L})-\n(?=\p{Ll})/gu, '$1');
+  const joined = t.replace(/(\p{L})-[ \t]*\n[ \t]*(?=\p{Ll})/gu, '$1');
   return joined
     .split(/\n[ \t]*\n+/)
     .map((p) => p.replace(/[ \t]*\n[ \t]*/g, ' ').replace(/[ \t]+/g, ' ').trim())

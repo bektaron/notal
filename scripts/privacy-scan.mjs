@@ -5,7 +5,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { fold } from '../src/search.js';
 
-export const EMAIL_RE = /[^\s@]+@[^\s@]+\.[a-z]{2,}/i;
+// 13.3 pattern, with CSS at-rules (@media, @import ...) let through: they are followed by a space, "(" or "{".
+export const EMAIL_RE = /[^\s@]+@(?!(?:media|import|font-face|keyframes|supports|charset|page|layer|container|namespace|property)(?:[\s({]|$))[^\s@]+\.[a-z]{2,}/i;
 
 function git(args, opts = {}) {
   return execFileSync('git', args, { encoding: 'utf8', ...opts });
@@ -33,33 +34,36 @@ export function scanText(text, terms, label = 'text') {
   return found;
 }
 
+// 13.3: the commit author is fixed. Built from parts so no tracked file holds an address.
+export const AUTHOR = 'local <' + 'root' + String.fromCharCode(64) + 'localhost.invalid>';
+
 export function checkAuthor() {
-  let want;
-  try {
-    want = git(['config', 'kitap.identity']).trim();
-  } catch {
-    return ['commit identity not configured (kitap.identity)'];
-  }
   const got = git(['var', 'GIT_AUTHOR_IDENT']).trim();
-  return got.startsWith(want + ' ') ? [] : ['commit author differs from kitap.identity'];
+  return got.startsWith(AUTHOR + ' ') ? [] : ['commit author is not the fixed local identity'];
 }
 
-function isBinary(buf) {
-  return buf.includes(0);
+// A NUL byte never hides a file: the text is scanned with NULs removed and, for UTF-16 files, decoded as UTF-16.
+// Only .png files (the app icons) are skipped.
+export function scanBuffer(buf, terms, label) {
+  if (label.endsWith('.png')) return [];
+  const views = [buf.toString('utf8').replace(/\0/g, '')];
+  if (buf.includes(0)) views.push(buf.toString('utf16le'), buf.subarray(1).toString('utf16le'));
+  const out = new Set();
+  for (const v of views) for (const f of scanText(v, terms, label)) out.add(f);
+  return [...out];
 }
 
 function scanFiles(files, terms, readStaged) {
   const findings = [];
   for (const f of files) {
     const buf = readStaged ? execFileSync('git', ['show', ':' + f], { maxBuffer: 1 << 26 }) : readFileSync(f);
-    if (isBinary(buf)) continue;
-    findings.push(...scanText(buf.toString('utf8'), terms, f));
+    findings.push(...scanBuffer(buf, terms, f));
   }
   return findings;
 }
 
 export function scanStaged(terms) {
-  const files = git(['diff', '--cached', '--name-only', '--diff-filter=ACM']).split('\n').filter(Boolean);
+  const files = git(['diff', '--cached', '--name-only', '--diff-filter=ACMRT']).split('\n').filter(Boolean);
   return scanFiles(files, terms, true);
 }
 

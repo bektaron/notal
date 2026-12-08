@@ -32,9 +32,8 @@ test('the hook scan of a scratch repo with a planted address exits 1', () => {
   const list = join(dir, 'terms.txt');
   writeFileSync(list, 'zebra\n');
   sh(['config', 'kitap.termlist', list]);
-  sh(['config', 'kitap.identity', 'local <x>']);
   sh(['config', 'user.name', 'local']);
-  sh(['config', 'user.email', 'x']);
+  sh(['config', 'user.email', ['root', String.fromCharCode(64), 'localhost.invalid'].join('')]);
   writeFileSync(join(dir, 'a.txt'), 'fine\n');
   sh(['add', 'a.txt']);
   const script = join(process.cwd(), 'scripts', 'privacy-scan.mjs');

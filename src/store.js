@@ -1,7 +1,7 @@
 // Local store over a storage object (localStorage on the phone, a fake in tests).
 // R22 edits, R23 failures, 13.1 versions, 13.5 unreadable elements and a gone edited id.
 // Every write first re-reads the store and applies its change to what it read (two tabs).
-import { parseStore, makeQuote, serializeStore } from './format.js';
+import { parseStore, makeQuote, serializeStore, isRealDate } from './format.js';
 import { makeId } from './ids.js';
 
 export const STORE_KEY = 'kitap-alintilari.v1';
@@ -89,19 +89,31 @@ export function createStore(storage, { clock = () => new Date(), random } = {}) 
     });
   }
 
-  // Import: add quotes whose id is not present yet; returns the count added.
+  // Import: every element is normalised to R1 (key order, strings, real date) before it is stored.
+  // Elements that cannot be read, or whose date is not a real date, are counted in `rejected`; ids already
+  // present are skipped. Returns { added, rejected }.
   function importQuotes(incoming) {
     return commit((list) => {
       const have = idsOf(list);
       let added = 0;
+      let rejected = 0;
       for (const q of incoming) {
-        if (q && typeof q.id === 'string' && !have.has(q.id)) {
-          list.push(q);
-          have.add(q.id);
-          added++;
+        const s = (v) => (typeof v === 'string' ? v : '');
+        if (!q || typeof q.id !== 'string' || typeof q.title !== 'string' || !q.title.trim() || !isRealDate(q.date) ||
+            !(s(q.quote).trim() || s(q.note).trim()) || !Array.isArray(q.tags)) {
+          rejected++;
+          continue;
         }
+        if (have.has(q.id)) continue;
+        const fields = {
+          title: s(q.title), author: s(q.author), page: s(q.page), quote: s(q.quote), note: s(q.note),
+          tags: q.tags.filter((t) => typeof t === 'string'), date: q.date,
+        };
+        list.push(makeQuote(fields, q.id, s(q.edited), q));
+        have.add(q.id);
+        added++;
       }
-      return { added };
+      return { added, rejected };
     });
   }
 
