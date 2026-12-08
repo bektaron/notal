@@ -1,4 +1,4 @@
-# kitap-alintilari
+# NotAl (kitap-alintilari)
 
 Book-quote app (job A-local): local logic and a PWA, no network. Design page: job O181, `tasarim.md` (v6 with the section 13 amendments).
 

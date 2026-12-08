@@ -1,6 +1,6 @@
 {
-  "name": "Kitap Alıntıları",
-  "short_name": "Alıntılar",
+  "name": "NotAl",
+  "short_name": "NotAl",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
