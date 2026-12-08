@@ -1,0 +1,3 @@
+#!/bin/sh
+# R10: scan the staged files before every commit.
+exec node scripts/privacy-scan.mjs --staged

@@ -1,0 +1,3 @@
+#!/bin/sh
+# 13.3: scan the commit message and the author with the same rules.
+exec node scripts/privacy-scan.mjs --message "$1"
