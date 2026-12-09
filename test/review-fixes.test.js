@@ -149,3 +149,12 @@ test('import normalises to R1 and rejects unreadable elements and bad dates', ()
   assert.deepEqual(stored.tags, ['a']);
   assert.equal(stored.author, '');
 });
+
+test('keyboard layout: app pinned to the visual viewport, tab bar steps aside while typing', () => {
+  const css = readFileSync(join(ROOT, 'style.css'), 'utf8');
+  const js = readFileSync(join(ROOT, 'app.js'), 'utf8');
+  assert.match(css, /#app\{position:fixed;[^}]*top:var\(--vvt/);
+  assert.match(css, /\.kb \.nav[^{]*\{display:none\}/);
+  assert.match(js, /--vvt', \(vv \? vv\.offsetTop/);
+  assert.match(js, /visualViewport\.addEventListener\('scroll', fit\)/);
+});

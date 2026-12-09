@@ -88,6 +88,7 @@ function render() {
     tap({ class: S.screen === k ? 'on' : '', 'data-action': k === 'yeni' ? 'yeni' : null, onclick: () => go(k) }, { yeni: 'Yeni', liste: 'Liste', ayarlar: 'Ayarlar' }[k])));
   root.append(top, body, dock.childNodes.length ? dock : '', nav);
   if (S.modal) root.append(modalView());
+  if (typeof fit === 'function') fit(); // a re-render can drop the focused field without a focusout
 }
 
 function go(screen) {
@@ -242,7 +243,7 @@ function openRaw() {
 }
 function flash(text) {
   const t = h('div', { class: 'toast' }, text);
-  document.body.append(t);
+  root.append(t); // inside #app, so it stays above the keyboard
   setTimeout(() => t.remove(), 2200);
 }
 function modalView() {
@@ -266,12 +267,30 @@ function modalView() {
 }
 
 // ---------- start ----------
+// iOS keeps the layout viewport when the keyboard opens and pans the page instead.
+// The app is pinned to the visible part (--vvt, --vvh). While a text field has the
+// keyboard, the tab bar, title and notice step aside so the field and Kaydet keep the room.
+const isText = (el) => !!el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && el.type !== 'file'));
 function fit() {
   const vv = window.visualViewport;
-  document.documentElement.style.setProperty('--vvh', (vv ? vv.height : window.innerHeight) + 'px');
+  const hgt = vv ? vv.height : window.innerHeight;
+  const doc = document.documentElement;
+  doc.style.setProperty('--vvh', hgt + 'px');
+  doc.style.setProperty('--vvt', (vv ? vv.offsetTop : 0) + 'px');
+  const kb = isText(document.activeElement) && hgt < window.innerHeight - 120 && (!vv || vv.scale <= 1.01);
+  if (doc.classList.contains('kb') !== kb) {
+    doc.classList.toggle('kb', kb);
+    if (kb) document.activeElement.scrollIntoView({ block: 'nearest' });
+  }
 }
 fit();
-if (window.visualViewport) window.visualViewport.addEventListener('resize', fit);
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', fit);
+  window.visualViewport.addEventListener('scroll', fit);
+}
+window.addEventListener('resize', fit);
+document.addEventListener('focusin', () => setTimeout(fit, 50));
+document.addEventListener('focusout', () => setTimeout(fit, 50));
 render();
 
 if ('serviceWorker' in navigator) {
