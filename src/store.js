@@ -7,6 +7,7 @@ import { makeId } from './ids.js';
 import { bookKey, reconcileBooks } from './books.js';
 
 export const STORE_KEY = 'kitap-alintilari.v1';
+export const BACKUP_KEY = 'kitap-alintilari.v1.yedek-surum1';
 
 const FIELDS = ['title', 'author', 'page', 'quote', 'note', 'date'];
 
@@ -71,6 +72,13 @@ export function createStore(storage, { clock = () => new Date(), random } = {}) 
     }
     const state = { list: [...r.p.all], books: fit(r.p.all, r.p.books ?? []) };
     const res = mutate(state);
+    // A2 (as changed by his word, FEL-11): before the first version 2 write, the version 1 text is copied
+    // once to BACKUP_KEY on the phone itself, so a fault in the migration can be undone without his export.
+    if (r.p.books === null && r.text !== null) {
+      try {
+        if (storage.getItem(BACKUP_KEY) === null) storage.setItem(BACKUP_KEY, r.text);
+      } catch { /* the copy is a safety net; the write itself goes on */ }
+    }
     try {
       storage.setItem(STORE_KEY, serializeStore(state.list, fit(state.list, state.books), r.p.top));
     } catch {

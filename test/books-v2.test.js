@@ -61,6 +61,20 @@ test('R26 / A1: the first save writes v2; books and unknown keys survive add, ed
   assert.equal(d.books.length, 3);
 });
 
+test('A2: the first v2 write keeps the v1 text once under the backup key', async () => {
+  const { BACKUP_KEY } = await import('../src/store.js');
+  const v1 = JSON.stringify({ version: 1, quotes: [Q({ id: 'a' })] });
+  const s = fake(v1);
+  const st = mk(s);
+  st.add(F());
+  assert.equal(s.m.get(BACKUP_KEY), v1);
+  st.add(F());
+  assert.equal(s.m.get(BACKUP_KEY), v1, 'written once, never overwritten');
+  const empty = fake();
+  mk(empty).add(F());
+  assert.equal(empty.m.has(BACKUP_KEY), false, 'nothing to keep for a new store');
+});
+
 test('R27 / A6: a new book starts reading; saving into a done book reopens it', () => {
   const s = fake();
   const st = mk(s);
