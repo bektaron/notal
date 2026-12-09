@@ -8,6 +8,8 @@ import { suggest, authorForTitle } from './src/suggest.js';
 import { joinLines } from './src/lines.js';
 import { bookKey, openQuotes } from './src/books.js';
 import { readingChips, currentBook, doneBooks, groupByBook, groupByDate, groupByTag, flatten } from './src/views.js';
+import { shrink, QUOTE_MAX, THUMB_MAX } from './src/pics.js';
+import { makeZip } from './src/zip.js';
 
 const NOTICE_R14 = 'Kayıtlar yalnız bu telefonda. Safari 7 gün hiç açılmazsa silebilir; dışa aktarıp yedekle.';
 const HINT_R18 = "Kameradan metin: klavyedeki simgeye bas. Simge yoksa Notlar'da tara, buraya yapıştır.";
@@ -98,14 +100,16 @@ function setMsg(text) {
 function render() {
   refs = {};
   root.replaceChildren();
-  const top = h('div', { class: 'top' }, { yeni: S.editId ? 'Alıntıyı düzenle' : 'Yeni alıntı', liste: 'Liste', ayarlar: 'Ayarlar', biten: 'Biten kitaplar' }[S.screen]);
+  const top = h('div', { class: 'top' }, { yeni: S.editId ? 'Alıntıyı düzenle' : 'Yeni alıntı', liste: 'Liste', ayarlar: 'Ayarlar', biten: 'Biten kitaplar', deneme: 'Görsel denemesi' }[S.screen]);
   const body = h('div', { class: 'body' });
   const dock = h('div', { class: 'dock' });
   if (S.screen === 'yeni') yeni(body, dock);
   else if (S.screen === 'liste') liste(body, dock);
   else if (S.screen === 'biten') biten(body, dock);
+  else if (S.screen === 'deneme') probeView(body, dock);
   else ayarlar(body, dock);
-  const navOn = S.screen === 'biten' ? 'ayarlar' : S.screen;
+  if (S.screen !== 'deneme') probeLeave();
+  const navOn = S.screen === 'biten' || S.screen === 'deneme' ? 'ayarlar' : S.screen;
   const nav = h('nav', { class: 'nav' }, ...['yeni', 'liste', 'ayarlar'].map((k) =>
     tap({ class: navOn === k ? 'on' : '', 'data-action': k === 'yeni' ? 'yeni' : null, onclick: () => go(k) }, { yeni: 'Yeni', liste: 'Liste', ayarlar: 'Ayarlar' }[k])));
   root.append(top, body, dock.childNodes.length ? dock : '', nav);
@@ -275,7 +279,8 @@ function ayarlar(body) {
     ...statusLines().map((l) => h('div', { class: 'notice' }, l)),
     h('div', { class: 'msg' }, S.msg),
     h('div', { class: 'set' },
-      tap({ class: 'row', onclick: () => { S.screen = 'biten'; S.msg = ''; render(); } }, `Biten kitaplar (${doneBooks(s.quotes, s.books).length})`)),
+      tap({ class: 'row', onclick: () => { S.screen = 'biten'; S.msg = ''; render(); } }, `Biten kitaplar (${doneBooks(s.quotes, s.books).length})`),
+      tap({ class: 'row', onclick: () => { S.screen = 'deneme'; S.msg = ''; render(); } }, 'Görsel denemesi')),
     h('div', { class: 'set' },
       // A3: the full backup includes the quotes of done books.
       tap({ class: 'row', onclick: () => openExport(s.quotes, 'md') }, 'Tüm kayıtları Markdown olarak dışa aktar'),
@@ -283,6 +288,185 @@ function ayarlar(body) {
       (s.status === 'corrupt' || s.status === 'newer') ? tap({ class: 'row', onclick: openRaw }, 'Ham kaydı dışa aktar') : '',
       h('label', { class: 'row', 'data-tap': '' }, 'İçe aktar (JSON)', file)),
     h('div', { class: 'set' }, h('div', { class: 'row' }, `Kayıt sayısı: ${s.quotes.length}`), h('div', { class: 'row' }, 'Kayıt sürümü: 2')));
+}
+
+// ---------- slice 1 probe (design-pictures §8.1, B4, B6) ----------
+// Measures share, download, orientation, HEIC and IndexedDB on his phone. It never touches the
+// quote store; its only database is notal-deneme. Removed in slice 2.
+const PROBE_DB = 'notal-deneme';
+const P = { pic: null, thumb: null, zip: null, read: null, msg: '', persisted: null, urls: [], gen: 0, src: '' };
+const kb = (n) => `${Math.round(n / 1024)} KB`;
+
+function probeLeave() {
+  for (const u of P.urls) URL.revokeObjectURL(u);
+  P.urls = [];
+  P.pic = null; P.thumb = null; P.zip = null; P.read = null; P.msg = ''; P.persisted = null; P.src = '';
+  P.gen++; // an async result that arrives after leaving is dropped
+}
+function probeUrl(blob) {
+  const u = URL.createObjectURL(blob);
+  P.urls.push(u);
+  return u;
+}
+function probeSay(text) {
+  P.msg = text;
+  if (S.screen === 'deneme') render();
+}
+const errName = (err) => (err && err.name ? err.name : 'hata');
+
+function probeOpen() {
+  return new Promise((ok, bad) => {
+    const rq = indexedDB.open(PROBE_DB, 1);
+    rq.onupgradeneeded = () => { if (!rq.result.objectStoreNames.contains('pics')) rq.result.createObjectStore('pics', { keyPath: 'id' }); };
+    rq.onsuccess = () => ok(rq.result);
+    rq.onerror = () => bad(rq.error);
+  });
+}
+async function probeTx(mode, run) {
+  const db = await probeOpen();
+  try {
+    return await new Promise((ok, bad) => {
+      const tx = db.transaction('pics', mode);
+      const rq = run(tx.objectStore('pics'));
+      let val;
+      rq.onsuccess = () => { val = rq.result; };
+      tx.oncomplete = () => ok(val);
+      tx.onerror = () => bad(tx.error || rq.error);
+      tx.onabort = () => bad(tx.error || new Error('abort'));
+    });
+  } finally { db.close(); }
+}
+
+async function probePick(e) {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  const gen = P.gen;
+  P.zip = null;
+  P.src = `Seçilen dosya: ${file.type || 'türü yok'} · ${kb(file.size)}`; // U4: shows whether HEIC arrives as is
+  probeSay('Küçültülüyor…');
+  try {
+    const pic = await shrink(file, QUOTE_MAX);
+    const thumb = await shrink(file, THUMB_MAX);
+    if (gen !== P.gen) return;
+    P.pic = pic; P.thumb = thumb;
+    probeSay('');
+  } catch {
+    if (gen !== P.gen) return;
+    P.pic = null; P.thumb = null;
+    probeSay('Bu görsel açılamadı');
+  }
+}
+
+async function probeZip() {
+  if (!P.pic) return;
+  P.zip = null;
+  probeSay('Zip hazırlanıyor…');
+  try {
+    const jpg = new Uint8Array(await P.pic.blob.arrayBuffer());
+    const md = new TextEncoder().encode('![](deneme.jpg)\n');
+    P.zip = makeZip([{ name: 'deneme.jpg', data: jpg }, { name: 'deneme.md', data: md }], new Date());
+    probeSay(`Zip hazır · ${kb(P.zip.length)}`);
+  } catch (err) {
+    probeSay('Zip hazırlanamadı: ' + errName(err));
+  }
+}
+
+function probeDownload() {
+  const u = URL.createObjectURL(new Blob([P.zip], { type: 'application/zip' }));
+  const a = h('a', { href: u, download: 'notal-deneme.zip' });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 60000);
+}
+
+async function probeWrite() {
+  if (typeof indexedDB === 'undefined') return probeSay('IndexedDB yok');
+  if (!P.pic) return;
+  try {
+    const { blob, w, h: ht } = P.pic;
+    await probeTx('readwrite', (st) => st.put({ id: 'deneme', blob, w, h: ht, created: new Date().toISOString() }));
+    probeSay("Yazıldı; uygulamayı kapatıp aç, sonra 'Geri oku'ya bas");
+  } catch (err) {
+    probeSay('Yazılamadı: ' + errName(err));
+  }
+}
+async function probeRead() {
+  if (typeof indexedDB === 'undefined') return probeSay('IndexedDB yok');
+  P.read = null;
+  try {
+    const rec = await probeTx('readonly', (st) => st.get('deneme'));
+    if (rec && rec.blob instanceof Blob) { P.read = rec.blob; probeSay(`Okundu · ${kb(rec.blob.size)}`); }
+    else probeSay('Kayıt yok');
+  } catch (err) {
+    probeSay('Okunamadı: ' + errName(err));
+  }
+}
+function probeClear() {
+  if (typeof indexedDB === 'undefined') return probeSay('IndexedDB yok');
+  P.read = null;
+  let rq;
+  try { rq = indexedDB.deleteDatabase(PROBE_DB); } catch (err) { return probeSay('Temizlenemedi: ' + errName(err)); }
+  rq.onsuccess = () => probeSay('Temizlendi');
+  rq.onerror = () => probeSay('Temizlenemedi: ' + errName(rq.error));
+  rq.onblocked = () => probeSay('Temizleme bekliyor: başka bir sekme açık');
+}
+async function probePersisted() {
+  try { P.persisted = await navigator.storage.persisted(); } catch { P.persisted = false; }
+  if (S.screen === 'deneme') render();
+}
+
+function probeView(body, dock) {
+  for (const u of P.urls) URL.revokeObjectURL(u); // B6: object URLs are revoked when the screen re-renders
+  P.urls = [];
+  const input = h('input', { type: 'file', accept: 'image/*', class: 'file', onchange: probePick });
+  const line = (label, r) => `${label}${r.srcW}×${r.srcH} → ${r.w}×${r.h} · ${kb(r.blob.size)}`;
+  const hasStorage = !!(navigator.storage && typeof navigator.storage.persisted === 'function');
+  if (hasStorage && P.persisted === null) { P.persisted = undefined; probePersisted(); }
+  const standalone = typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches;
+  body.append(
+    h('div', { class: 'notice' }, 'Deneme: kayıtlarına dokunmaz.'),
+    h('div', { class: 'msg' }, P.msg),
+    h('div', { class: 'probe' },
+      P.src ? h('div', { class: 'hint' }, P.src) : '',
+      P.pic ? h('img', { src: probeUrl(P.pic.blob), alt: '' }) : '',
+      P.pic ? h('div', { class: 'hint' }, line('Kaynak ', P.pic)) : '',
+      P.thumb ? h('img', { class: 'th', src: probeUrl(P.thumb.blob), alt: '' }) : '',
+      P.thumb ? h('div', { class: 'hint' }, line('Küçük resim: kaynak ', P.thumb)) : '',
+      P.read ? h('div', { class: 'hint' }, 'Geri okunan görsel:') : '',
+      P.read ? h('img', { src: probeUrl(P.read), alt: '' }) : ''),
+    h('div', { class: 'set' },
+      tap({ class: 'row', onclick: () => input.click() }, 'Fotoğraf seç'), input,
+      P.pic ? tap({ class: 'row', onclick: probeZip }, 'Zip hazırla') : '',
+      P.pic ? tap({ class: 'row', onclick: probeWrite }, 'Kalıcılık denemesi') : '',
+      tap({ class: 'row', onclick: probeRead }, 'Geri oku'),
+      tap({ class: 'row', onclick: probeClear }, 'Denemeyi temizle')),
+    hasStorage ? h('div', { class: 'set' },
+      h('div', { class: 'row' }, 'Kalıcı depolama: ' + (P.persisted === true ? 'açık' : P.persisted === false ? 'kapalı' : '…')),
+      tap({ class: 'row', onclick: async () => {
+        try { await navigator.storage.persist(); } catch { /* the line above shows the answer */ }
+        probePersisted();
+      } }, 'Kalıcı depolama iste')) : '',
+    h('div', { class: 'hint' }, 'Ana ekran uygulaması: ' + (standalone ? 'evet' : 'hayır')),
+    h('div', { class: 'hint' }, navigator.userAgent));
+  if (P.zip) {
+    let file = null;
+    let canShare = false;
+    try {
+      file = new File([P.zip], 'notal-deneme.zip', { type: 'application/zip' });
+      canShare = !!(navigator.canShare && navigator.canShare({ files: [file] }));
+    } catch { canShare = false; }
+    // B4: each button calls the platform inside its own tap, so the tap's user activation holds.
+    if (canShare) dock.append(tap({ class: 'btn', onclick: () => {
+      navigator.share({ files: [file] }).catch((err) => {
+        if (err && err.name === 'AbortError') return;
+        probeSay("Paylaşılamadı; İndir'i dene");
+      });
+    } }, 'Paylaş'));
+    if (typeof URL.createObjectURL === 'function') dock.append(tap({ class: 'btn sec', onclick: probeDownload }, 'İndir'));
+  }
+  dock.append(tap({ class: 'btn sec', onclick: () => { S.screen = 'ayarlar'; S.msg = ''; render(); } }, 'Geri'));
 }
 
 // R31: done books, each with export and reopen; nothing here deletes.

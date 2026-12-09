@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "files": [
     "./",
     "./index.html",
@@ -13,10 +13,12 @@
     "./src/format.js",
     "./src/ids.js",
     "./src/lines.js",
+    "./src/pics.js",
     "./src/search.js",
     "./src/store.js",
     "./src/suggest.js",
     "./src/tags.js",
-    "./src/views.js"
+    "./src/views.js",
+    "./src/zip.js"
   ]
 }
