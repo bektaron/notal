@@ -12,7 +12,33 @@ export function isRealDate(s) {
   return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
 }
 
-// R5. Returns { ok:true, fields } or { ok:false, errors:[Turkish messages] }. Nothing repaired by guess.
+// R34 / R35: a quote carries at most MAX_PICS picture ids in its optional key `pics`.
+export const MAX_PICS = 4;
+
+export function isPicList(v) {
+  return Array.isArray(v) && v.every((x) => typeof x === 'string');
+}
+
+// B2: strings only, duplicates removed keeping the first, at most MAX_PICS.
+export function cleanPics(v) {
+  const out = [];
+  if (!Array.isArray(v)) return out;
+  for (const x of v) if (typeof x === 'string' && x && !out.includes(x)) out.push(x);
+  return out.slice(0, MAX_PICS);
+}
+
+// R35: the pictures a quote shows; a malformed `pics` shows none (and is kept in the store).
+export function picIds(q) {
+  return q && isPicList(q.pics) ? cleanPics(q.pics) : [];
+}
+
+// R34 limit helper: the list with `id` added, or null when it is full or already holds `id`.
+export function addPic(list, id) {
+  if (typeof id !== 'string' || !id || list.length >= MAX_PICS || list.includes(id)) return null;
+  return [...list, id];
+}
+
+// R5 (R34: a picture counts as content). Returns { ok:true, fields } or { ok:false, errors:[Turkish messages] }. Nothing repaired by guess.
 export function validateInput(input) {
   const fields = {
     title: cleanText(input.title),
@@ -23,15 +49,20 @@ export function validateInput(input) {
     tags: Array.isArray(input.tags) ? input.tags.map(String) : [],
     date: typeof input.date === 'string' ? input.date.trim() : '',
   };
+  // B2: `pics` is taken only when the caller sends it; without it the stored value stays as it is.
+  if (input.pics !== undefined) fields.pics = cleanPics(input.pics);
   const errors = [];
   if (!fields.title) errors.push('Kitap adı gerekli.');
-  if (!fields.quote && !fields.note) errors.push('Alıntı veya not gerekli.');
+  if (!fields.quote && !fields.note && !(fields.pics && fields.pics.length)) errors.push('Alıntı, not veya görsel gerekli.');
   if (!isRealDate(fields.date)) errors.push('Tarih geçerli değil.');
   return errors.length ? { ok: false, errors } : { ok: true, fields };
 }
 
 // R1 key order; unknown keys of `extra` follow `edited` in their original order.
+// R35 / B2: when `fields` carries `pics`, it wins over the one of `extra`: a non-empty array is written
+// right after `edited`, an empty array leaves the key out. Without `fields.pics`, `extra`'s value is kept as is.
 export function makeQuote(fields, id, edited = '', extra = {}) {
+  const own = fields.pics !== undefined;
   const base = {
     id,
     title: fields.title,
@@ -43,7 +74,8 @@ export function makeQuote(fields, id, edited = '', extra = {}) {
     date: fields.date,
     edited,
   };
-  for (const k of Object.keys(extra)) if (!KEYS.includes(k)) base[k] = extra[k];
+  if (own && Array.isArray(fields.pics) && fields.pics.length) base.pics = [...fields.pics];
+  for (const k of Object.keys(extra)) if (!KEYS.includes(k) && !(own && k === 'pics')) base[k] = extra[k];
   return base;
 }
 

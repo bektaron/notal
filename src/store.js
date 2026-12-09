@@ -2,7 +2,7 @@
 // R22 edits, R23 failures, 13.1 versions, 13.5 unreadable elements and a gone edited id.
 // v2 (docs/design-v2.md): R26 books with a status, R27 status changes, R33 / A9 import, A1 books survive writes.
 // Every write first re-reads the store and applies its change to what it read (two tabs).
-import { parseStore, makeQuote, serializeStore, isRealDate, validElement } from './format.js';
+import { parseStore, makeQuote, serializeStore, isRealDate, validElement, isPicList } from './format.js';
 import { makeId } from './ids.js';
 import { bookKey, reconcileBooks } from './books.js';
 
@@ -11,8 +11,32 @@ export const BACKUP_KEY = 'kitap-alintilari.v1.yedek-surum1';
 
 const FIELDS = ['title', 'author', 'page', 'quote', 'note', 'date'];
 
-function sameFields(q, f) {
-  return FIELDS.every((k) => q[k] === f[k]) && JSON.stringify(q.tags) === JSON.stringify(f.tags);
+// B2: `pics` is compared only when the form sends it; a missing key equals []; a malformed stored value
+// equals nothing, so a picture change over it is written.
+function samePics(a, b) {
+  const x = a === undefined ? [] : a;
+  const y = b === undefined ? [] : b;
+  return Array.isArray(x) && Array.isArray(y) && x.length === y.length && x.every((v, i) => v === y[i]);
+}
+
+export function sameFields(q, f) {
+  return FIELDS.every((k) => q[k] === f[k]) && JSON.stringify(q.tags) === JSON.stringify(f.tags) &&
+    (f.pics === undefined || samePics(q.pics, f.pics));
+}
+
+// B8: on the first start of a shell version, before any write, the store text is copied once to
+// `<STORE_KEY>.yedek-s<version>`. Returns 'written' | 'present' | 'empty' | 'error'; never throws.
+export function backupOnce(storage, version) {
+  const k = `${STORE_KEY}.yedek-s${version}`;
+  try {
+    if (storage.getItem(k) !== null) return 'present';
+    const text = storage.getItem(STORE_KEY);
+    if (text === null) return 'empty';
+    storage.setItem(k, text);
+    return 'written';
+  } catch {
+    return 'error';
+  }
 }
 
 function isoNow(clock) {
@@ -137,6 +161,7 @@ export function createStore(storage, { clock = () => new Date(), random } = {}) 
     });
   }
 
+  // B3: an element with empty quote and note is accepted when its `pics` is a non-empty array of strings.
   // Import: every element is normalised to R1 (key order, strings, real date) before it is stored.
   // Elements that cannot be read, or whose date is not a real date, are counted in `rejected`; ids already
   // present are skipped. A9: a book entry of the file applies only when the store held no quote of that book
@@ -157,7 +182,7 @@ export function createStore(storage, { clock = () => new Date(), random } = {}) 
       for (const q of incoming) {
         const str = (v) => (typeof v === 'string' ? v : '');
         if (!q || typeof q.id !== 'string' || typeof q.title !== 'string' || !q.title.trim() || !isRealDate(q.date) ||
-            !(str(q.quote).trim() || str(q.note).trim()) || !Array.isArray(q.tags)) {
+            !(str(q.quote).trim() || str(q.note).trim() || (isPicList(q.pics) && q.pics.length > 0)) || !Array.isArray(q.tags)) {
           rejected++;
           continue;
         }

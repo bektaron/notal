@@ -1,6 +1,6 @@
 // UI of the local app (slice 2b). All text is set with textContent; no network, no third-party code.
-import { createStore } from './src/store.js';
-import { validateInput, parseStore } from './src/format.js';
+import { createStore, backupOnce } from './src/store.js';
+import { validateInput, parseStore, picIds, addPic, MAX_PICS } from './src/format.js';
 import { parseTags } from './src/tags.js';
 import { searchQuotes, fold } from './src/search.js';
 import { toMarkdown, toJson } from './src/export.js';
@@ -8,11 +8,12 @@ import { suggest, authorForTitle } from './src/suggest.js';
 import { joinLines } from './src/lines.js';
 import { bookKey, openQuotes } from './src/books.js';
 import { readingChips, currentBook, doneBooks, groupByBook, groupByDate, groupByTag, flatten } from './src/views.js';
-import { shrink, QUOTE_MAX, THUMB_MAX } from './src/pics.js';
-import { makeZip } from './src/zip.js';
+import { createPicStore, idbBackend } from './src/picstore.js';
 
 const NOTICE_R14 = 'Kayıtlar yalnız bu telefonda. Safari 7 gün hiç açılmazsa silebilir; dışa aktarıp yedekle.';
 const HINT_R18 = "Kameradan metin: klavyedeki simgeye bas. Simge yoksa Notlar'da tara, buraya yapıştır.";
+// B8: the shell version of this code; a test keeps it equal to shell.json.
+const SHELL_VERSION = 6;
 const MONTHS = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
 
 let storage;
@@ -22,7 +23,10 @@ try {
 } catch {
   storage = { getItem() { throw new Error('no storage'); }, setItem() { throw new Error('no storage'); } };
 }
+backupOnce(storage, SHELL_VERSION); // B8: before any write
+try { if (typeof indexedDB !== 'undefined') indexedDB.deleteDatabase('notal-deneme'); } catch { /* slice 1 test data only (B6) */ }
 const store = createStore(storage);
+const picstore = createPicStore({ backend: idbBackend(), storage: typeof navigator !== 'undefined' ? navigator.storage : undefined });
 
 function today() {
   const d = new Date();
@@ -38,7 +42,7 @@ function niceDate(s) {
 const blank = () => {
   const s = store.snapshot();
   const b = currentBook(s.quotes, s.books);
-  return { quote: '', title: b ? b.title : '', author: b ? b.author : '', page: '', note: '', tagsText: '', date: today() };
+  return { quote: '', title: b ? b.title : '', author: b ? b.author : '', page: '', note: '', tagsText: '', date: today(), pics: [], picsTouched: false };
 };
 
 // R32: the list view is kept outside the data; unreadable or unwritable → Notlar (A11).
@@ -53,7 +57,8 @@ function saveView(v) {
   try { window.localStorage.setItem('notal.view', v); } catch { /* stays for this visit only */ }
 }
 
-const S = { screen: 'yeni', form: blank(), editId: null, q: '', tag: '', modal: null, sheet: null, msg: '', undo: null, field: 'title', view: loadView() };
+// picsOk: null while the picture store is being opened, then true or false (R40). full: { id, form } (R38).
+const S = { screen: 'yeni', form: blank(), editId: null, q: '', tag: '', modal: null, sheet: null, msg: '', undo: null, field: 'title', view: loadView(), picsOk: null, full: null };
 
 function h(tag, attrs = {}, ...kids) {
   const el = document.createElement(tag);
@@ -99,22 +104,22 @@ function setMsg(text) {
 // ---------- screens ----------
 function render() {
   refs = {};
+  dropUrls();
   root.replaceChildren();
-  const top = h('div', { class: 'top' }, { yeni: S.editId ? 'Alıntıyı düzenle' : 'Yeni alıntı', liste: 'Liste', ayarlar: 'Ayarlar', biten: 'Biten kitaplar', deneme: 'Görsel denemesi' }[S.screen]);
+  const top = h('div', { class: 'top' }, { yeni: S.editId ? 'Alıntıyı düzenle' : 'Yeni alıntı', liste: 'Liste', ayarlar: 'Ayarlar', biten: 'Biten kitaplar' }[S.screen]);
   const body = h('div', { class: 'body' });
   const dock = h('div', { class: 'dock' });
   if (S.screen === 'yeni') yeni(body, dock);
   else if (S.screen === 'liste') liste(body, dock);
   else if (S.screen === 'biten') biten(body, dock);
-  else if (S.screen === 'deneme') probeView(body, dock);
   else ayarlar(body, dock);
-  if (S.screen !== 'deneme') probeLeave();
-  const navOn = S.screen === 'biten' || S.screen === 'deneme' ? 'ayarlar' : S.screen;
+  const navOn = S.screen === 'biten' ? 'ayarlar' : S.screen;
   const nav = h('nav', { class: 'nav' }, ...['yeni', 'liste', 'ayarlar'].map((k) =>
     tap({ class: navOn === k ? 'on' : '', 'data-action': k === 'yeni' ? 'yeni' : null, onclick: () => go(k) }, { yeni: 'Yeni', liste: 'Liste', ayarlar: 'Ayarlar' }[k])));
   root.append(top, body, dock.childNodes.length ? dock : '', nav);
   if (S.sheet) root.append(sheetView());
   if (S.modal) root.append(modalView());
+  if (S.full) root.append(fullView());
   if (typeof fit === 'function') fit(); // a re-render can drop the focused field without a focusout
 }
 
@@ -122,7 +127,71 @@ function go(screen) {
   if (S.editId) { S.editId = null; S.form = blank(); } // leaving or re-tapping the edit screen cancels the edit
   S.screen = screen;
   S.msg = '';
+  S.full = null;
   render();
+}
+
+// ---------- pictures (R34, R38, R39, R40; B6, B7) ----------
+// Object URLs live until their screen re-renders; a result that arrives after that is dropped.
+const URLS = { gen: 0, list: [] };
+function dropUrls() {
+  for (const u of URLS.list) URL.revokeObjectURL(u);
+  URLS.list = [];
+  URLS.gen++;
+}
+// part 'thumb' or 'full'. A missing record shows "görsel yok", a read error "görsel okunamadı".
+function picEl(id, part, cls, onTap) {
+  const el = onTap ? tap({ class: cls, onclick: onTap }) : h('div', { class: cls });
+  const gen = URLS.gen;
+  (part === 'full' ? picstore.getFull(id) : picstore.getThumb(id)).then((r) => {
+    if (gen !== URLS.gen) return;
+    if (r.status === 'ok') {
+      const u = URL.createObjectURL(r.blob);
+      URLS.list.push(u);
+      el.replaceChildren(h('img', { src: u, alt: '' }));
+    } else {
+      el.classList.add('none');
+      el.textContent = r.status === 'missing' ? 'görsel yok' : 'görsel okunamadı';
+    }
+  });
+  return el;
+}
+function thumbRow(ids, form, cls = 'thumbs') {
+  return h('div', { class: cls }, ...ids.map((id) => picEl(id, 'thumb', 'thumb', () => { S.full = { id, form }; render(); })));
+}
+// R40: a failed or undecodable picture is not attached; the text of the form is untouched.
+async function pickPicture(e, f) {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  if (refs.msg) { refs.msg.textContent = 'Görsel hazırlanıyor…'; refs.msg.classList.remove('err'); }
+  f.picking = (f.picking || 0) + 1; // save() waits for it (review slice 2, finding 1)
+  let r;
+  try { r = await picstore.addPicture(file); } finally { f.picking -= 1; }
+  if (S.form !== f) return; // left meanwhile: the record stays unreferenced (R37)
+  if (!r.ok) return setMsg(r.reason === 'decode' ? 'Bu görsel açılamadı' : 'Görsel kaydedilemedi: yer yok; dışa aktar');
+  const next = addPic(f.pics, r.id);
+  if (!next) return setMsg('En çok 4 görsel eklenir');
+  f.pics = next; f.picsTouched = true;
+  S.msg = '';
+  if (S.screen === 'yeni' && !S.full) render();
+}
+// R38: the full picture fitted to the width; "Kaldır" only from the form (it unlinks, never deletes).
+function fullView() {
+  const m = S.full;
+  const close = () => { S.full = null; render(); };
+  const remove = () => {
+    const f = S.form;
+    f.pics = f.pics.filter((x) => x !== m.id);
+    f.picsTouched = true;
+    close();
+  };
+  return h('div', { class: 'modal' },
+    h('div', { class: 'top' }, 'Görsel'),
+    h('div', { class: 'body' }, picEl(m.id, 'full', 'fullpic')),
+    h('div', { class: 'dock' },
+      m.form ? tap({ class: 'btn sec', onclick: remove }, 'Kaldır') : '',
+      tap({ class: 'btn', onclick: close }, 'Kapat')));
 }
 
 function field(label, el) {
@@ -175,6 +244,11 @@ function yeni(body, dock) {
       if (document.activeElement !== title && document.activeElement !== author) sugg.replaceChildren();
     }, 250));
   }
+  // R34: thumbnails and "Görsel ekle" under Not; no `capture`, so iOS offers camera, library and files.
+  const picInput = h('input', { type: 'file', accept: 'image/*', class: 'file', onchange: (e) => pickPicture(e, f) });
+  const pics = thumbRow(f.pics, true);
+  refs.addPic = () => { if (f.pics.length < MAX_PICS) pics.append(tap({ class: 'chip', onclick: () => picInput.click() }, 'Görsel ekle'), picInput); };
+  if (S.picsOk) refs.addPic();
   const undoBtn = tap({ class: 'chip tag', onclick: () => { if (S.undo !== null) { quote.value = S.undo; f.quote = S.undo; S.undo = null; } } }, 'Geri al');
   body.append(
     store.snapshot().quotes.length === 0 ? h('div', { class: 'notice' }, NOTICE_R14) : '', // R14: first open, empty store
@@ -183,7 +257,7 @@ function yeni(body, dock) {
     h('div', { class: 'row2' },
       tap({ class: 'chip grow', onclick: () => { S.undo = quote.value; quote.value = joinLines(quote.value); f.quote = quote.value; } }, 'Satırları birleştir'), undoBtn),
     field('Kitap', title), field('Yazar', author), field('Sayfa', page),
-    field('Not', note), field('Etiketler', tags), tagChips, field('Tarih', date),
+    field('Not', note), pics, field('Etiketler', tags), tagChips, field('Tarih', date),
     S.editId ? tap({ class: 'btn sec', onclick: () => { S.editId = null; S.form = blank(); S.screen = 'liste'; render(); } }, 'Vazgeç') : '',
   );
   drawTags();
@@ -194,8 +268,12 @@ function yeni(body, dock) {
 
 function save() {
   const f = S.form;
-  const res = validateInput({ ...f, tags: parseTags(f.tagsText) });
+  if (f.picking) return setMsg('Görsel hazırlanıyor; bitince kaydet');
+  const res = validateInput({ ...f, tags: parseTags(f.tagsText), pics: f.pics });
   if (!res.ok) return setMsg(res.errors.join(' '));
+  // B2: the stored `pics`, malformed or not, stays. A quote gone from the store (13.5) keeps the form's pictures.
+  const gone = S.editId && !store.snapshot().quotes.some((q) => q.id === S.editId);
+  if (!f.picsTouched && !gone) delete res.fields.pics;
   const r = S.editId ? store.update(S.editId, res.fields) : store.add(res.fields);
   if (!r.ok) return setMsg('Kaydedilemedi: yer yok; dışa aktar');
   const wasEdit = !!S.editId;
@@ -213,14 +291,15 @@ function card(q) {
       q.quote ? h('div', { class: 'qt' }, q.quote) : '',
       q.note ? h('div', { class: 'note' }, 'Not: ' + q.note) : '',
       h('div', { class: 'a' }, meta)),
+    picIds(q).length ? thumbRow(picIds(q), false, 'thumbs small') : '', // R39
     h('div', { class: 'chips' }, ...q.tags.map((t) => tap({ class: 'chip tag', onclick: () => { S.tag = S.tag && fold(S.tag) === fold(t) ? '' : t; render(); } }, '#' + t))),
     h('div', { class: 'meta' }, niceDate(q.date) + (q.edited ? ' · düzenlendi' : '')));
 }
 
 function edit(q) {
   S.editId = q.id;
-  S.form = { quote: q.quote, title: q.title, author: q.author ?? '', page: q.page ?? '', note: q.note, tagsText: q.tags.join(' '), date: q.date };
-  S.screen = 'yeni'; S.msg = '';
+  S.form = { quote: q.quote, title: q.title, author: q.author ?? '', page: q.page ?? '', note: q.note, tagsText: q.tags.join(' '), date: q.date, pics: picIds(q), picsTouched: false };
+  S.screen = 'yeni'; S.msg = ''; S.full = null;
   render();
 }
 
@@ -236,6 +315,7 @@ function liste(body, dock) {
   const emptyText = () => (all.length ? 'Sonuç yok' : store.snapshot().quotes.length ? "Okunan kitap yok; bitenler Ayarlar'da." : NOTICE_R14);
   // R32: the view groups what search (R6) and the tag filter (R7) left.
   const draw = () => {
+    dropUrls(); // B6: the list's thumbnails are made again
     const { list, raw, similar } = visible();
     let nodes;
     if (!list.length) nodes = [h('div', { class: 'notice' }, emptyText())];
@@ -279,194 +359,25 @@ function ayarlar(body) {
     ...statusLines().map((l) => h('div', { class: 'notice' }, l)),
     h('div', { class: 'msg' }, S.msg),
     h('div', { class: 'set' },
-      tap({ class: 'row', onclick: () => { S.screen = 'biten'; S.msg = ''; render(); } }, `Biten kitaplar (${doneBooks(s.quotes, s.books).length})`),
-      tap({ class: 'row', onclick: () => { S.screen = 'deneme'; S.msg = ''; render(); } }, 'Görsel denemesi')),
+      tap({ class: 'row', onclick: () => { S.screen = 'biten'; S.msg = ''; render(); } }, `Biten kitaplar (${doneBooks(s.quotes, s.books).length})`)),
     h('div', { class: 'set' },
       // A3: the full backup includes the quotes of done books.
       tap({ class: 'row', onclick: () => openExport(s.quotes, 'md') }, 'Tüm kayıtları Markdown olarak dışa aktar'),
       tap({ class: 'row', onclick: () => openExport(s.quotes, 'json') }, 'Tüm kayıtları JSON olarak dışa aktar'),
       (s.status === 'corrupt' || s.status === 'newer') ? tap({ class: 'row', onclick: openRaw }, 'Ham kaydı dışa aktar') : '',
       h('label', { class: 'row', 'data-tap': '' }, 'İçe aktar (JSON)', file)),
-    h('div', { class: 'set' }, h('div', { class: 'row' }, `Kayıt sayısı: ${s.quotes.length}`), h('div', { class: 'row' }, 'Kayıt sürümü: 2')));
+    h('div', { class: 'set' }, h('div', { class: 'row' }, `Kayıt sayısı: ${s.quotes.length}`), h('div', { class: 'row' }, 'Kayıt sürümü: 2'),
+      S.picsOk === false ? h('div', { class: 'row' }, 'Görseller bu tarayıcıda saklanamıyor') : '', // R40
+      persistRow()));
 }
 
-// ---------- slice 1 probe (design-pictures §8.1, B4, B6) ----------
-// Measures share, download, orientation, HEIC and IndexedDB on his phone. It never touches the
-// quote store; its only database is notal-deneme. Removed in slice 2.
-const PROBE_DB = 'notal-deneme';
-const P = { pic: null, thumb: null, zip: null, read: null, msg: '', persisted: null, urls: [], gen: 0, src: '' };
-const kb = (n) => `${Math.round(n / 1024)} KB`;
-
-function probeLeave() {
-  for (const u of P.urls) URL.revokeObjectURL(u);
-  P.urls = [];
-  P.pic = null; P.thumb = null; P.zip = null; P.read = null; P.msg = ''; P.persisted = null; P.src = '';
-  P.gen++; // an async result that arrives after leaving is dropped
-}
-function probeUrl(blob) {
-  const u = URL.createObjectURL(blob);
-  P.urls.push(u);
-  return u;
-}
-function probeSay(text) {
-  P.msg = text;
-  if (S.screen === 'deneme') render();
-}
-const errName = (err) => (err && err.name ? err.name : 'hata');
-
-function probeOpen() {
-  return new Promise((ok, bad) => {
-    const rq = indexedDB.open(PROBE_DB, 1);
-    rq.onupgradeneeded = () => { if (!rq.result.objectStoreNames.contains('pics')) rq.result.createObjectStore('pics', { keyPath: 'id' }); };
-    rq.onsuccess = () => ok(rq.result);
-    rq.onerror = () => bad(rq.error);
-  });
-}
-async function probeTx(mode, run) {
-  const db = await probeOpen();
-  try {
-    return await new Promise((ok, bad) => {
-      const tx = db.transaction('pics', mode);
-      const rq = run(tx.objectStore('pics'));
-      let val;
-      rq.onsuccess = () => { val = rq.result; };
-      tx.oncomplete = () => ok(val);
-      tx.onerror = () => bad(tx.error || rq.error);
-      tx.onabort = () => bad(tx.error || new Error('abort'));
-    });
-  } finally { db.close(); }
-}
-
-async function probePick(e) {
-  const file = e.target.files[0];
-  e.target.value = '';
-  if (!file) return;
-  const gen = P.gen;
-  P.zip = null;
-  P.src = `Seçilen dosya: ${file.type || 'türü yok'} · ${kb(file.size)}`; // U4: shows whether HEIC arrives as is
-  probeSay('Küçültülüyor…');
-  try {
-    const pic = await shrink(file, QUOTE_MAX);
-    const thumb = await shrink(file, THUMB_MAX);
-    if (gen !== P.gen) return;
-    P.pic = pic; P.thumb = thumb;
-    probeSay('');
-  } catch {
-    if (gen !== P.gen) return;
-    P.pic = null; P.thumb = null;
-    probeSay('Bu görsel açılamadı');
-  }
-}
-
-async function probeZip() {
-  if (!P.pic) return;
-  P.zip = null;
-  probeSay('Zip hazırlanıyor…');
-  try {
-    const jpg = new Uint8Array(await P.pic.blob.arrayBuffer());
-    const md = new TextEncoder().encode('![](deneme.jpg)\n');
-    P.zip = makeZip([{ name: 'deneme.jpg', data: jpg }, { name: 'deneme.md', data: md }], new Date());
-    probeSay(`Zip hazır · ${kb(P.zip.length)}`);
-  } catch (err) {
-    probeSay('Zip hazırlanamadı: ' + errName(err));
-  }
-}
-
-function probeDownload() {
-  const u = URL.createObjectURL(new Blob([P.zip], { type: 'application/zip' }));
-  const a = h('a', { href: u, download: 'notal-deneme.zip' });
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(u), 60000);
-}
-
-async function probeWrite() {
-  if (typeof indexedDB === 'undefined') return probeSay('IndexedDB yok');
-  if (!P.pic) return;
-  try {
-    const { blob, w, h: ht } = P.pic;
-    await probeTx('readwrite', (st) => st.put({ id: 'deneme', blob, w, h: ht, created: new Date().toISOString() }));
-    probeSay("Yazıldı; uygulamayı kapatıp aç, sonra 'Geri oku'ya bas");
-  } catch (err) {
-    probeSay('Yazılamadı: ' + errName(err));
-  }
-}
-async function probeRead() {
-  if (typeof indexedDB === 'undefined') return probeSay('IndexedDB yok');
-  P.read = null;
-  try {
-    const rec = await probeTx('readonly', (st) => st.get('deneme'));
-    if (rec && rec.blob instanceof Blob) { P.read = rec.blob; probeSay(`Okundu · ${kb(rec.blob.size)}`); }
-    else probeSay('Kayıt yok');
-  } catch (err) {
-    probeSay('Okunamadı: ' + errName(err));
-  }
-}
-function probeClear() {
-  if (typeof indexedDB === 'undefined') return probeSay('IndexedDB yok');
-  P.read = null;
-  let rq;
-  try { rq = indexedDB.deleteDatabase(PROBE_DB); } catch (err) { return probeSay('Temizlenemedi: ' + errName(err)); }
-  rq.onsuccess = () => probeSay('Temizlendi');
-  rq.onerror = () => probeSay('Temizlenemedi: ' + errName(rq.error));
-  rq.onblocked = () => probeSay('Temizleme bekliyor: başka bir sekme açık');
-}
-async function probePersisted() {
-  try { P.persisted = await navigator.storage.persisted(); } catch { P.persisted = false; }
-  if (S.screen === 'deneme') render();
-}
-
-function probeView(body, dock) {
-  for (const u of P.urls) URL.revokeObjectURL(u); // B6: object URLs are revoked when the screen re-renders
-  P.urls = [];
-  const input = h('input', { type: 'file', accept: 'image/*', class: 'file', onchange: probePick });
-  const line = (label, r) => `${label}${r.srcW}×${r.srcH} → ${r.w}×${r.h} · ${kb(r.blob.size)}`;
-  const hasStorage = !!(navigator.storage && typeof navigator.storage.persisted === 'function');
-  if (hasStorage && P.persisted === null) { P.persisted = undefined; probePersisted(); }
-  const standalone = typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches;
-  body.append(
-    h('div', { class: 'notice' }, 'Deneme: kayıtlarına dokunmaz.'),
-    h('div', { class: 'msg' }, P.msg),
-    h('div', { class: 'probe' },
-      P.src ? h('div', { class: 'hint' }, P.src) : '',
-      P.pic ? h('img', { src: probeUrl(P.pic.blob), alt: '' }) : '',
-      P.pic ? h('div', { class: 'hint' }, line('Kaynak ', P.pic)) : '',
-      P.thumb ? h('img', { class: 'th', src: probeUrl(P.thumb.blob), alt: '' }) : '',
-      P.thumb ? h('div', { class: 'hint' }, line('Küçük resim: kaynak ', P.thumb)) : '',
-      P.read ? h('div', { class: 'hint' }, 'Geri okunan görsel:') : '',
-      P.read ? h('img', { src: probeUrl(P.read), alt: '' }) : ''),
-    h('div', { class: 'set' },
-      tap({ class: 'row', onclick: () => input.click() }, 'Fotoğraf seç'), input,
-      P.pic ? tap({ class: 'row', onclick: probeZip }, 'Zip hazırla') : '',
-      P.pic ? tap({ class: 'row', onclick: probeWrite }, 'Kalıcılık denemesi') : '',
-      tap({ class: 'row', onclick: probeRead }, 'Geri oku'),
-      tap({ class: 'row', onclick: probeClear }, 'Denemeyi temizle')),
-    hasStorage ? h('div', { class: 'set' },
-      h('div', { class: 'row' }, 'Kalıcı depolama: ' + (P.persisted === true ? 'açık' : P.persisted === false ? 'kapalı' : '…')),
-      tap({ class: 'row', onclick: async () => {
-        try { await navigator.storage.persist(); } catch { /* the line above shows the answer */ }
-        probePersisted();
-      } }, 'Kalıcı depolama iste')) : '',
-    h('div', { class: 'hint' }, 'Ana ekran uygulaması: ' + (standalone ? 'evet' : 'hayır')),
-    h('div', { class: 'hint' }, navigator.userAgent));
-  if (P.zip) {
-    let file = null;
-    let canShare = false;
-    try {
-      file = new File([P.zip], 'notal-deneme.zip', { type: 'application/zip' });
-      canShare = !!(navigator.canShare && navigator.canShare({ files: [file] }));
-    } catch { canShare = false; }
-    // B4: each button calls the platform inside its own tap, so the tap's user activation holds.
-    if (canShare) dock.append(tap({ class: 'btn', onclick: () => {
-      navigator.share({ files: [file] }).catch((err) => {
-        if (err && err.name === 'AbortError') return;
-        probeSay("Paylaşılamadı; İndir'i dene");
-      });
-    } }, 'Paylaş'));
-    if (typeof URL.createObjectURL === 'function') dock.append(tap({ class: 'btn sec', onclick: probeDownload }, 'İndir'));
-  }
-  dock.append(tap({ class: 'btn sec', onclick: () => { S.screen = 'ayarlar'; S.msg = ''; render(); } }, 'Geri'));
+// R45: "Kalıcı depolama: açık/kapalı" from persisted(); nothing when the call does not exist.
+function persistRow() {
+  const st = typeof navigator !== 'undefined' ? navigator.storage : undefined;
+  if (!st || typeof st.persisted !== 'function') return '';
+  const row = h('div', { class: 'row' }, 'Kalıcı depolama: …');
+  Promise.resolve().then(() => st.persisted()).then((v) => { row.textContent = 'Kalıcı depolama: ' + (v ? 'açık' : 'kapalı'); }, () => row.remove());
+  return row;
 }
 
 // R31: done books, each with export and reopen; nothing here deletes.
@@ -590,6 +501,12 @@ window.addEventListener('resize', fit);
 document.addEventListener('focusin', () => setTimeout(fit, 50));
 document.addEventListener('focusout', () => setTimeout(fit, 50));
 render();
+// R40: "Görsel ekle" appears only once the picture store has opened.
+picstore.available().then((ok) => {
+  S.picsOk = ok;
+  if (!ok && S.screen === 'ayarlar') render();
+  else if (ok && S.screen === 'yeni' && refs.addPic) refs.addPic(); // no re-render: a field he types in keeps its focus
+});
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').then((r) => r.update()).catch(() => {});
