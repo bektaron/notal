@@ -343,5 +343,7 @@ test('R40 / R45 / R34 texts and the picker in the app; the slice 1 probe is gone
   const src = readFileSync(new URL('../src/picstore.js', import.meta.url), 'utf8');
   assert.ok(src.includes("createObjectStore('pics', { keyPath: 'id' })"));
   assert.ok(src.includes("createObjectStore('covers', { keyPath: 'key' })"));
-  assert.ok(src.includes('st.add(rec)') && !src.includes('.put('));
+  assert.ok(src.includes('st.add(rec)'));
+  // Slice 3: `put` and `delete` appear only on the `covers` store; a `pics` record is never replaced or deleted.
+  for (const line of src.split('\n').filter((l) => /\.(put|delete)\(/.test(l))) assert.ok(line.includes("'covers'"), line);
 });

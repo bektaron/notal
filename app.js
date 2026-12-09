@@ -13,7 +13,7 @@ import { createPicStore, idbBackend } from './src/picstore.js';
 const NOTICE_R14 = 'Kayıtlar yalnız bu telefonda. Safari 7 gün hiç açılmazsa silebilir; dışa aktarıp yedekle.';
 const HINT_R18 = "Kameradan metin: klavyedeki simgeye bas. Simge yoksa Notlar'da tara, buraya yapıştır.";
 // B8: the shell version of this code; a test keeps it equal to shell.json.
-const SHELL_VERSION = 6;
+const SHELL_VERSION = 7;
 const MONTHS = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
 
 let storage;
@@ -98,7 +98,11 @@ function statusLines() {
 
 function setMsg(text) {
   S.msg = text;
-  if (refs.msg) { refs.msg.textContent = text; refs.msg.classList.add('err'); }
+  if (refs.msg) { refs.msg.textContent = text; refs.msg.classList.add('err'); refs.msg.hidden = false; }
+}
+// A progress line that is not an error (picture being prepared).
+function noteMsg(text) {
+  if (refs.msg) { refs.msg.textContent = text; refs.msg.classList.remove('err'); refs.msg.hidden = !text; }
 }
 
 // ---------- screens ----------
@@ -140,21 +144,93 @@ function dropUrls() {
   URLS.gen++;
 }
 // part 'thumb' or 'full'. A missing record shows "görsel yok", a read error "görsel okunamadı".
-function picEl(id, part, cls, onTap) {
-  const el = onTap ? tap({ class: cls, onclick: onTap }) : h('div', { class: cls });
-  const gen = URLS.gen;
+function fillPic(el, id, part, gen = URLS.gen) {
   (part === 'full' ? picstore.getFull(id) : picstore.getThumb(id)).then((r) => {
     if (gen !== URLS.gen) return;
     if (r.status === 'ok') {
       const u = URL.createObjectURL(r.blob);
       URLS.list.push(u);
+      el.classList.remove('none');
       el.replaceChildren(h('img', { src: u, alt: '' }));
     } else {
       el.classList.add('none');
       el.textContent = r.status === 'missing' ? 'görsel yok' : 'görsel okunamadı';
     }
   });
+}
+function picEl(id, part, cls, onTap) {
+  const el = onTap ? tap({ class: cls, onclick: onTap }) : h('div', { class: cls });
+  fillPic(el, id, part);
   return el;
+}
+
+// ---------- covers (R36; B5, B7) ----------
+// A 40×60 slot per book key: "+ Kapak" opens the picker, a cover opens the full view. `readonly` (Biten
+// kitaplar) leaves out "Kaldır". Shown only when the picture store has opened (R40).
+function coverSlot(k, readonly) {
+  const el = tap({ class: 'cover', 'aria-label': 'Kapak' });
+  if (!refs.covers) refs.covers = new Map();
+  refs.covers.set(k, { el, readonly });
+  fillCover(el, k, readonly);
+  return el;
+}
+function fillCover(el, k, readonly) {
+  const gen = URLS.gen;
+  el.onclick = null;
+  picstore.getCover(k).then((c) => {
+    if (gen !== URLS.gen) return;
+    el.classList.remove('none', 'empty');
+    if (c.status === 'missing') {
+      el.classList.add('empty');
+      el.replaceChildren('+ Kapak');
+      el.onclick = () => pickCover(k);
+      return;
+    }
+    el.onclick = () => { S.full = { cover: { key: k, pic: c.status === 'ok' ? c.pic : null, readonly } }; render(); };
+    if (c.status === 'error') { el.classList.add('none'); el.replaceChildren('görsel okunamadı'); return; }
+    el.replaceChildren();
+    fillPic(el, c.pic, 'thumb', gen);
+  });
+}
+// After a cover change, only that book's slot is drawn again, so a field keeps its focus.
+function refreshCover(k) {
+  const s = refs.covers && refs.covers.get(k);
+  if (s && s.el.isConnected) fillCover(s.el, k, s.readonly);
+}
+// R36 / R40: the picker with no `capture`; a failed or undecodable picture sets no cover.
+function pickCover(k) {
+  const input = h('input', { type: 'file', accept: 'image/*', class: 'file', onchange: async () => {
+    const file = input.files && input.files[0];
+    input.remove();
+    if (!file) return;
+    noteMsg('Kapak hazırlanıyor…');
+    const r = await picstore.setCover(k, file);
+    if (!r.ok) return setMsg(r.reason === 'decode' ? 'Bu görsel açılamadı' : 'Görsel kaydedilemedi: yer yok; dışa aktar');
+    S.msg = '';
+    noteMsg('');
+    if (S.full && S.full.cover && S.full.cover.key === k) { S.full.cover.pic = r.id; render(); }
+    else refreshCover(k);
+  } });
+  root.append(input);
+  input.click();
+}
+// R38 at cover size: "Değiştir" (picker), "Kaldır" (the covers record only, R37), "Kapat".
+function coverView(c) {
+  const close = () => { S.full = null; render(); };
+  const remove = async () => {
+    const r = await picstore.removeCover(c.key);
+    if (!r.ok) return setMsg('Kapak kaldırılamadı');
+    close();
+  };
+  const pic = c.pic ? picEl(c.pic, 'full', 'fullpic') : h('div', { class: 'fullpic none' }, 'görsel okunamadı');
+  refs.msg = h('div', { class: 'msg', hidden: true });
+  return h('div', { class: 'modal' },
+    h('div', { class: 'top' }, 'Kapak'),
+    h('div', { class: 'body' }, pic),
+    h('div', { class: 'dock' }, refs.msg,
+      tap({ class: 'btn sec', onclick: () => pickCover(c.key) }, 'Değiştir'),
+      c.readonly ? '' : tap({ class: 'btn sec', onclick: remove }, 'Kaldır'),
+      tap({ class: 'btn', onclick: close }, 'Kapat')));
 }
 function thumbRow(ids, form, cls = 'thumbs') {
   return h('div', { class: cls }, ...ids.map((id) => picEl(id, 'thumb', 'thumb', () => { S.full = { id, form }; render(); })));
@@ -179,6 +255,7 @@ async function pickPicture(e, f) {
 // R38: the full picture fitted to the width; "Kaldır" only from the form (it unlinks, never deletes).
 function fullView() {
   const m = S.full;
+  if (m.cover) return coverView(m.cover);
   const close = () => { S.full = null; render(); };
   const remove = () => {
     const f = S.form;
@@ -316,6 +393,7 @@ function liste(body, dock) {
   // R32: the view groups what search (R6) and the tag filter (R7) left.
   const draw = () => {
     dropUrls(); // B6: the list's thumbnails are made again
+    refs.covers = new Map();
     const { list, raw, similar } = visible();
     let nodes;
     if (!list.length) nodes = [h('div', { class: 'notice' }, emptyText())];
@@ -325,6 +403,7 @@ function liste(body, dock) {
       for (const q of openQuotes(s.quotes, s.books)) total.set(bookKey(q), (total.get(bookKey(q)) ?? 0) + 1);
       nodes = groupByBook(raw, s.books).flatMap((g) => [
         h('div', { class: 'grp' },
+          S.picsOk ? coverSlot(g.key, false) : '', // R36 / R40
           h('span', { class: 't' }, `${g.label}${g.author && g.label === g.title ? ' — ' + g.author : ''} · ${g.quotes.length}`),
           tap({ class: 'chip', onclick: () => { S.sheet = { key: g.key, title: g.title, count: total.get(g.key) ?? g.quotes.length }; render(); } }, 'Bitti')),
         ...g.quotes.map(card)]);
@@ -339,9 +418,11 @@ function liste(body, dock) {
   };
   const views = h('div', { class: 'chips' }, ...VIEWS.map(([k, t]) =>
     tap({ class: 'chip' + (S.view === k ? ' on' : ''), onclick: () => { S.view = k; saveView(k); render(); } }, t)));
+  refs.msg = h('div', { class: 'msg', hidden: !S.msg }, S.msg);
+  refs.drawList = draw; // R40: covers join the Kitap view once the picture store has opened
   body.append(
     ...statusLines().map((l) => h('div', { class: 'notice' }, l)),
-    S.msg ? h('div', { class: 'msg' }, S.msg) : '',
+    refs.msg,
     h('div', { class: 'chips' }, ...tags.map((t) => tap({ class: 'chip tag' + (S.tag && fold(S.tag) === fold(t) ? ' on' : ''), onclick: () => { S.tag = S.tag && fold(S.tag) === fold(t) ? '' : t; render(); } }, '#' + t))),
     listBox);
   const search = h('input', { class: 'f', type: 'search', placeholder: 'Ara…', 'data-tap': '', 'data-action': 'ara', autocomplete: 'off' });
@@ -385,11 +466,15 @@ function biten(body, dock) {
   const s = store.snapshot();
   const list = doneBooks(s.quotes, s.books);
   const quotesOf = (k) => s.quotes.filter((q) => bookKey(q) === k);
+  refs.msg = h('div', { class: 'msg' }, S.msg);
   body.append(
-    h('div', { class: 'msg' }, S.msg),
+    refs.msg,
     ...(list.length ? list.map((b) => h('div', { class: 'card' },
-      h('div', { class: 'note' }, b.label + (b.author && b.label === b.title ? ' — ' + b.author : '')),
-      h('div', { class: 'meta' }, `${b.count} not · ${niceDate(b.closed)}`),
+      h('div', { class: 'bookrow' },
+        S.picsOk ? coverSlot(b.key, true) : '', // R36: read-only except "Değiştir"; R40
+        h('div', { class: 'grow' },
+          h('div', { class: 'note' }, b.label + (b.author && b.label === b.title ? ' — ' + b.author : '')),
+          h('div', { class: 'meta' }, `${b.count} not · ${niceDate(b.closed)}`))),
       h('div', { class: 'row2' },
         tap({ class: 'chip grow', onclick: () => openExport(quotesOf(b.key), 'md') }, 'Dışa aktar'),
         tap({ class: 'chip grow', onclick: () => {
@@ -504,8 +589,11 @@ render();
 // R40: "Görsel ekle" appears only once the picture store has opened.
 picstore.available().then((ok) => {
   S.picsOk = ok;
+  if (S.modal || S.sheet || S.full) return; // drawn with the next render
   if (!ok && S.screen === 'ayarlar') render();
   else if (ok && S.screen === 'yeni' && refs.addPic) refs.addPic(); // no re-render: a field he types in keeps its focus
+  else if (ok && S.screen === 'liste' && S.view === 'kitap' && refs.drawList) refs.drawList(); // the search field stays
+  else if (ok && S.screen === 'biten') render(); // no text field on this screen
 });
 
 if ('serviceWorker' in navigator) {

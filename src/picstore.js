@@ -1,9 +1,10 @@
 // R37 picture store (design-pictures slice 2, B5, B6): IndexedDB `notal-gorseller` version 1 with the
-// object stores `pics` (key path `id`) and `covers` (key path `key`; used from slice 3). One request per call.
-// Records are only added here, never replaced or deleted. The pure parts take their store as a parameter,
-// so node tests run them with fakes; IndexedDB itself lives only in the browser.
+// object stores `pics` (key path `id`) and `covers` (key path `key`; slice 3, R36). One request per call.
+// `pics` records are only added, never replaced or deleted (R37). A `covers` record is put by book key (the
+// later choice wins, B5) and deleted by "Kaldır"; its picture stays in `pics`. The pure parts take their
+// store as a parameter, so node tests run them with fakes; IndexedDB itself lives only in the browser.
 import { makeId } from './ids.js';
-import { shrink as realShrink, QUOTE_MAX, THUMB_MAX } from './pics.js';
+import { shrink as realShrink, QUOTE_MAX, COVER_MAX, THUMB_MAX } from './pics.js';
 
 export const DB_NAME = 'notal-gorseller';
 export const DB_VERSION = 1;
@@ -55,7 +56,8 @@ export function picResult(rec, part) {
 
 const isoNow = (clock) => clock().toISOString().replace(/\.\d{3}Z$/, 'Z');
 
-// backend: { ready(): Promise<true>, add(record): Promise, get(id): Promise<record|undefined> }.
+// backend: { ready(): Promise<true>, add(record): Promise, get(id): Promise<record|undefined>,
+//   putCover({ key, pic }): Promise, getCover(key): Promise<record|undefined>, deleteCover(key): Promise }.
 // storage: navigator.storage or a fake (R45). shrink: src/pics.js shrink or a fake.
 export function createPicStore({ backend, shrink = realShrink, clock = () => new Date(), random, storage } = {}) {
   let asked = false;
@@ -78,13 +80,13 @@ export function createPicStore({ backend, shrink = realShrink, clock = () => new
     } catch { /* R45 is decided for either answer */ }
   }
 
-  // R38 / B6: the picture at most QUOTE_MAX, its thumbnail at most THUMB_MAX, drawn from the shrunk
-  // picture so the photo is decoded once. Returns { ok:true, id } or { ok:false, reason:'decode'|'full'|'error' }.
-  async function addPicture(file) {
+  // R38 / B6: the picture at most `max`, its thumbnail at most THUMB_MAX, drawn from the shrunk picture so
+  // the photo is decoded once; written with `add` (B5). Returns { ok:true, id } or { ok:false, reason }.
+  async function writePicture(file, max) {
     let pic;
     let thumb;
     try {
-      pic = await shrink(file, QUOTE_MAX);
+      pic = await shrink(file, max);
       thumb = await shrink(pic.blob, THUMB_MAX);
     } catch {
       return { ok: false, reason: 'decode' };
@@ -98,6 +100,46 @@ export function createPicStore({ backend, shrink = realShrink, clock = () => new
     return r;
   }
 
+  // R34: a quote picture. Returns { ok:true, id } or { ok:false, reason:'decode'|'full'|'error' }.
+  const addPicture = (file) => writePicture(file, QUOTE_MAX);
+
+  // R36 / B5: a cover. The picture is added to `pics` first, then `covers/<key>` is put to point at it.
+  // If that put fails the failure is reported and the picture record stays unreferenced (R37).
+  async function setCover(key, file) {
+    if (typeof key !== 'string') return { ok: false, reason: 'error' };
+    const r = await writePicture(file, COVER_MAX);
+    if (!r.ok) return r;
+    try {
+      await backend.putCover({ key, pic: r.id });
+    } catch (err) {
+      return { ok: false, reason: err && err.name === 'QuotaExceededError' ? 'full' : 'error' };
+    }
+    return r;
+  }
+
+  // { status:'ok', pic } | { status:'missing' } | { status:'error' }. A record without a picture id is missing.
+  async function getCover(key) {
+    if (typeof key !== 'string') return { status: 'missing' };
+    let rec;
+    try {
+      rec = await backend.getCover(key);
+    } catch {
+      return { status: 'error' };
+    }
+    return rec && typeof rec.pic === 'string' && rec.pic ? { status: 'ok', pic: rec.pic } : { status: 'missing' };
+  }
+
+  // R37: "Kaldır" on a cover deletes the `covers` record only.
+  async function removeCover(key) {
+    if (typeof key !== 'string') return { ok: false };
+    try {
+      await backend.deleteCover(key);
+      return { ok: true };
+    } catch {
+      return { ok: false };
+    }
+  }
+
   async function read(id, part) {
     if (typeof id !== 'string' || !id) return { status: 'missing' };
     try {
@@ -107,7 +149,8 @@ export function createPicStore({ backend, shrink = realShrink, clock = () => new
     }
   }
 
-  return { available, addPicture, getThumb: (id) => read(id, 'thumb'), getFull: (id) => read(id, 'full') };
+  return { available, addPicture, setCover, getCover, removeCover,
+    getThumb: (id) => read(id, 'thumb'), getFull: (id) => read(id, 'full') };
 }
 
 // ---------- IndexedDB backend (browser only) ----------
@@ -131,13 +174,13 @@ function openDb(idb) {
   });
 }
 
-function request(db, mode, run) {
+function request(db, name, mode, run) {
   return new Promise((ok, bad) => {
     let tx;
     let rq;
     try {
-      tx = db.transaction('pics', mode);
-      rq = run(tx.objectStore('pics'));
+      tx = db.transaction(name, mode);
+      rq = run(tx.objectStore(name));
     } catch (err) {
       return bad(err);
     }
@@ -173,7 +216,11 @@ export function idbBackend(idb = globalThis.indexedDB) {
   };
   return {
     ready: () => withReopen(conn, () => true),
-    add: (rec) => withReopen(conn, (db) => request(db, 'readwrite', (st) => st.add(rec))),
-    get: (id) => withReopen(conn, (db) => request(db, 'readonly', (st) => st.get(id))),
+    add: (rec) => withReopen(conn, (db) => request(db, 'pics', 'readwrite', (st) => st.add(rec))),
+    get: (id) => withReopen(conn, (db) => request(db, 'pics', 'readonly', (st) => st.get(id))),
+    // R36 / B5: covers are put by book key; the later choice wins. Only `covers` records are deleted.
+    putCover: (rec) => withReopen(conn, (db) => request(db, 'covers', 'readwrite', (st) => st.put(rec))),
+    getCover: (key) => withReopen(conn, (db) => request(db, 'covers', 'readonly', (st) => st.get(key))),
+    deleteCover: (key) => withReopen(conn, (db) => request(db, 'covers', 'readwrite', (st) => st.delete(key))),
   };
 }
