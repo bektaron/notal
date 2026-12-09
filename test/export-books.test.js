@@ -74,7 +74,7 @@ test('JSON export: date ascending then id ascending, R1 file', () => {
   const b = q({ id: 'a', date: '2026-02-01' });
   const c = q({ id: 'z', date: '2026-01-01' });
   const out = JSON.parse(toJson([a, b, c]));
-  assert.equal(out.version, 1);
+  assert.equal(out.version, 2);
   assert.deepEqual(out.quotes.map((x) => x.id), ['z', 'a', 'b']);
   assert.ok(toJson([]).endsWith('\n'));
 });

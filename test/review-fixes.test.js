@@ -111,7 +111,7 @@ test('R6: ISPARTA finds Isparta and ısparta; Turkish letters through search', (
 test('R1: toJson of the example equals the full 2-space file', () => {
   const q = { id: '20261208T154500Z-k3x9', title: 'Suç ve Ceza', author: 'Dostoyevski', page: '112', quote: 'A\nB', note: 'N', tags: ['Felsefe', 'Ahlak'], date: '2026-12-08', edited: '' };
   const expected = `{
-  "version": 1,
+  "version": 2,
   "quotes": [
     {
       "id": "20261208T154500Z-k3x9",
@@ -126,6 +126,14 @@ test('R1: toJson of the example equals the full 2-space file', () => {
       ],
       "date": "2026-12-08",
       "edited": ""
+    }
+  ],
+  "books": [
+    {
+      "key": "suç ve ceza\\u0000dostoyevski",
+      "status": "reading",
+      "opened": "2026-12-08",
+      "closed": ""
     }
   ]
 }

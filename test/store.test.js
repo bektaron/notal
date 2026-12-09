@@ -23,14 +23,14 @@ let n = 0;
 const rnd = () => 'r' + String(++n).padStart(3, '0');
 const clk = (iso) => () => new Date(iso);
 
-test('add then read back; id format; version 1 envelope', () => {
+test('add then read back; id format; version 2 envelope', () => {
   const s = fake();
   const st = createStore(s, { clock: clk('2026-12-08T15:45:00Z'), random: rnd });
   const r = st.add(F);
   assert.equal(r.ok, true);
   assert.equal(r.persisted, true);
   assert.match(r.quote.id, /^20261208T154500Z-r\d{3}$/);
-  assert.equal(JSON.parse(s.m.get(STORE_KEY)).version, 1);
+  assert.equal(JSON.parse(s.m.get(STORE_KEY)).version, 2);
   assert.equal(st.snapshot().quotes.length, 1);
 });
 
@@ -85,7 +85,7 @@ test('13.5: unreadable elements are skipped on screen, kept in the stored array'
 });
 
 test('R23 / 13.1: corrupt and newer stores are never overwritten; new quote stays in memory', () => {
-  for (const [text, status] of [['not json', 'corrupt'], ['{"version":2,"quotes":[]}', 'newer'], ['{"version":0,"quotes":[]}', 'corrupt']]) {
+  for (const [text, status] of [['not json', 'corrupt'], ['{"version":3,"quotes":[]}', 'newer'], ['{"version":0,"quotes":[]}', 'corrupt']]) {
     const s = fake(text);
     const st = createStore(s, { random: rnd });
     assert.equal(st.snapshot().status, status);

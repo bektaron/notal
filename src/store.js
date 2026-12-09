@@ -1,8 +1,10 @@
 // Local store over a storage object (localStorage on the phone, a fake in tests).
 // R22 edits, R23 failures, 13.1 versions, 13.5 unreadable elements and a gone edited id.
+// v2 (docs/design-v2.md): R26 books with a status, R27 status changes, R33 / A9 import, A1 books survive writes.
 // Every write first re-reads the store and applies its change to what it read (two tabs).
-import { parseStore, makeQuote, serializeStore, isRealDate } from './format.js';
+import { parseStore, makeQuote, serializeStore, isRealDate, validElement } from './format.js';
 import { makeId } from './ids.js';
+import { bookKey, reconcileBooks } from './books.js';
 
 export const STORE_KEY = 'kitap-alintilari.v1';
 
@@ -16,8 +18,27 @@ function isoNow(clock) {
   return clock().toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
 
+const readable = (list) => list.filter(validElement);
+const fit = (list, books) => reconcileBooks(readable(list), books, isRealDate);
+
+// R27: a new book starts reading; a done book is reopened. Returns true when it reopened.
+function touchBook(books, q) {
+  const k = bookKey(q);
+  const b = books.find((x) => x.key === k);
+  if (!b) {
+    books.push({ key: k, status: 'reading', opened: isRealDate(q.date) ? q.date : '', closed: '' });
+    return false;
+  }
+  if (b.status === 'done') {
+    b.status = 'reading';
+    b.closed = '';
+    return true;
+  }
+  return false;
+}
+
 export function createStore(storage, { clock = () => new Date(), random } = {}) {
-  let memory = []; // quotes held only in memory while the store cannot be written
+  const memory = { list: [], books: [], top: {} }; // held only in memory while the store cannot be written
 
   function read() {
     let text;
@@ -29,26 +50,29 @@ export function createStore(storage, { clock = () => new Date(), random } = {}) 
     return { access: true, p: parseStore(text), text };
   }
 
-  // status: ok | newer | corrupt | memory (storage unreachable)
+  // status: ok | newer | corrupt | memory (storage unreachable). books: reconciled with the readable quotes.
   function snapshot() {
     const r = read();
-    if (!r.access) return { status: 'memory', quotes: [...memory], skipped: 0, text: null };
+    if (!r.access) return { status: 'memory', quotes: readable(memory.list), books: fit(memory.list, memory.books), skipped: 0, text: null };
     const st = r.p.status;
-    if (st !== 'ok') return { status: st, quotes: [...memory], skipped: 0, text: r.text };
-    return { status: 'ok', quotes: r.p.quotes, skipped: r.p.skipped, text: r.text };
+    if (st !== 'ok') return { status: st, quotes: readable(memory.list), books: fit(memory.list, memory.books), skipped: 0, text: r.text };
+    return { status: 'ok', quotes: r.p.quotes, books: fit(r.p.quotes, r.p.books ?? []), skipped: r.p.skipped, text: r.text };
   }
 
-  // mutate(list) changes `list` in place and returns a result object. Returns { ok, persisted, ...result }.
+  // mutate(state) changes state.list and state.books in place and returns a result object.
+  // Returns { ok, persisted, ...result }.
   function commit(mutate) {
     const r = read();
     if (!r.access || r.p.status !== 'ok') {
+      memory.books = fit(memory.list, memory.books);
       const res = mutate(memory);
+      memory.books = fit(memory.list, memory.books);
       return { ok: true, persisted: false, reason: r.access ? r.p.status : 'memory', ...res };
     }
-    const list = [...r.p.all];
-    const res = mutate(list);
+    const state = { list: [...r.p.all], books: fit(r.p.all, r.p.books ?? []) };
+    const res = mutate(state);
     try {
-      storage.setItem(STORE_KEY, serializeStore(list));
+      storage.setItem(STORE_KEY, serializeStore(state.list, fit(state.list, state.books), r.p.top));
     } catch {
       return { ok: false, persisted: false, reason: 'full' };
     }
@@ -60,68 +84,108 @@ export function createStore(storage, { clock = () => new Date(), random } = {}) 
   }
 
   function add(fields) {
-    return commit((list) => {
-      const id = makeId({ clock, random }, idsOf(list));
+    return commit((s) => {
+      const id = makeId({ clock, random }, idsOf(s.list));
       const quote = makeQuote(fields, id, '');
-      list.push(quote);
-      return { quote };
+      s.list.push(quote);
+      return { quote, reopened: touchBook(s.books, quote) };
     });
   }
 
   // R22: an edit that changes nothing writes nothing. 13.5: a gone id is saved as a new entry with that id.
+  // R27: the target book is touched; a source book left without quotes is dropped at the write (A4).
   function update(id, fields) {
     const r = read();
     if (r.access && r.p.status === 'ok') {
       const cur = r.p.quotes.find((q) => q.id === id);
       if (cur && sameFields(cur, fields)) return { ok: true, persisted: true, unchanged: true, quote: cur };
     }
-    return commit((list) => {
-      const i = list.findIndex((q) => q && q.id === id);
+    return commit((s) => {
+      const i = s.list.findIndex((q) => q && q.id === id);
       if (i === -1) {
         const quote = makeQuote(fields, id, '');
-        list.push(quote);
-        return { quote, recreated: true };
+        s.list.push(quote);
+        return { quote, recreated: true, reopened: touchBook(s.books, quote) };
       }
-      if (sameFields(list[i], fields)) return { quote: list[i], unchanged: true };
-      const quote = makeQuote(fields, id, isoNow(clock), list[i]);
-      list[i] = quote;
-      return { quote };
+      if (sameFields(s.list[i], fields)) return { quote: s.list[i], unchanged: true };
+      const quote = makeQuote(fields, id, isoNow(clock), s.list[i]);
+      s.list[i] = quote;
+      return { quote, reopened: touchBook(s.books, quote) };
+    });
+  }
+
+  // R29 / R31: set a book's status. date (YYYY-MM-DD, the phone's local day) is the closing day for "done".
+  function setStatus(key, status, date) {
+    if ((status !== 'reading' && status !== 'done') || (status === 'done' && !isRealDate(date))) {
+      return { ok: false, persisted: false, reason: 'invalid' };
+    }
+    if (!snapshot().books.some((b) => b.key === key)) return { ok: false, persisted: false, reason: 'missing', missing: true };
+    return commit((s) => {
+      const b = s.books.find((x) => x.key === key);
+      if (!b) return { missing: true };
+      b.status = status;
+      b.closed = status === 'done' ? date : '';
+      return { book: { ...b } };
     });
   }
 
   // Import: every element is normalised to R1 (key order, strings, real date) before it is stored.
   // Elements that cannot be read, or whose date is not a real date, are counted in `rejected`; ids already
-  // present are skipped. Returns { added, rejected }.
-  function importQuotes(incoming) {
-    return commit((list) => {
-      const have = idsOf(list);
+  // present are skipped. A9: a book entry of the file applies only when the store held no quote of that book
+  // before the import; otherwise the store's status wins. Returns { added, rejected, inDone }.
+  function importQuotes(incoming, incomingBooks = []) {
+    return commit((s) => {
+      const have = idsOf(s.list);
+      const before = new Set(readable(s.list).map(bookKey));
+      const fileBooks = new Map();
+      for (const b of incomingBooks ?? []) {
+        if (b && typeof b.key === 'string' && (b.status === 'reading' || b.status === 'done') && !fileBooks.has(b.key)) {
+          fileBooks.set(b.key, b);
+        }
+      }
       let added = 0;
       let rejected = 0;
+      const addedKeys = [];
       for (const q of incoming) {
-        const s = (v) => (typeof v === 'string' ? v : '');
+        const str = (v) => (typeof v === 'string' ? v : '');
         if (!q || typeof q.id !== 'string' || typeof q.title !== 'string' || !q.title.trim() || !isRealDate(q.date) ||
-            !(s(q.quote).trim() || s(q.note).trim()) || !Array.isArray(q.tags)) {
+            !(str(q.quote).trim() || str(q.note).trim()) || !Array.isArray(q.tags)) {
           rejected++;
           continue;
         }
         if (have.has(q.id)) continue;
         const fields = {
-          title: s(q.title), author: s(q.author), page: s(q.page), quote: s(q.quote), note: s(q.note),
+          title: str(q.title), author: str(q.author), page: str(q.page), quote: str(q.quote), note: str(q.note),
           tags: q.tags.filter((t) => typeof t === 'string'), date: q.date,
         };
-        list.push(makeQuote(fields, q.id, s(q.edited), q));
+        const quote = makeQuote(fields, q.id, str(q.edited), q);
+        s.list.push(quote);
         have.add(q.id);
+        addedKeys.push(bookKey(quote));
         added++;
       }
-      return { added, rejected };
+      for (const k of new Set(addedKeys)) {
+        if (before.has(k)) continue;
+        s.books = s.books.filter((b) => b.key !== k);
+        const fb = fileBooks.get(k);
+        if (fb) s.books.push({ key: k, status: fb.status, opened: str2(fb.opened), closed: fb.status === 'done' ? str2(fb.closed) : '' });
+      }
+      s.books = fit(s.list, s.books);
+      const done = new Set(s.books.filter((b) => b.status === 'done').map((b) => b.key));
+      const inDone = addedKeys.filter((k) => done.has(k)).length;
+      return { added, rejected, inDone };
     });
   }
 
-  // 13.1: in a newer or corrupt state, export gives the raw stored text plus the memory quotes as an R1 file.
+  // 13.1: in a newer or corrupt state, export gives the raw stored text plus the memory quotes as a store file.
   function rawExport() {
     const s = snapshot();
-    return { raw: s.text, memory: serializeStore(memory), status: s.status };
+    return { raw: s.text, memory: serializeStore(readable(memory.list), fit(memory.list, memory.books)), status: s.status };
   }
 
-  return { snapshot, add, update, importQuotes, rawExport };
+  return { snapshot, add, update, setStatus, importQuotes, rawExport };
+}
+
+function str2(v) {
+  return typeof v === 'string' ? v : '';
 }

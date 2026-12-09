@@ -25,7 +25,42 @@ export function compareKeys(a, b) {
 }
 
 export function bookKey(q) {
-  return key(q.title) + '\u0000' + key(q.author ?? '');
+  const s = (v) => (typeof v === 'string' ? v : '');
+  return key(s(q.title)) + '\u0000' + key(s(q.author));
+}
+
+// R26 / A4 / A8: the book entries that match `quotes`. Entries keep their order and the first entry of a key
+// wins; an entry whose book has no quote is dropped; a book without an entry is added as reading, opened on the
+// earliest real date of its quotes ("" if none). Pure: inputs are not changed.
+export function reconcileBooks(quotes, books, isRealDate) {
+  const earliest = new Map();
+  for (const q of quotes) {
+    const k = bookKey(q);
+    const d = isRealDate(q.date) ? q.date : '';
+    if (!earliest.has(k)) earliest.set(k, d);
+    else if (d && (!earliest.get(k) || d < earliest.get(k))) earliest.set(k, d);
+  }
+  const out = [];
+  const seen = new Set();
+  for (const b of books ?? []) {
+    if (seen.has(b.key) || !earliest.has(b.key)) continue;
+    seen.add(b.key);
+    out.push({ key: b.key, status: b.status, opened: b.opened || earliest.get(b.key), closed: b.closed });
+  }
+  for (const [k, d] of earliest) {
+    if (!seen.has(k)) out.push({ key: k, status: 'reading', opened: d, closed: '' });
+  }
+  return out;
+}
+
+export function doneKeys(books) {
+  return new Set((books ?? []).filter((b) => b.status === 'done').map((b) => b.key));
+}
+
+// R30: quotes of done books are left out.
+export function openQuotes(quotes, books) {
+  const done = doneKeys(books);
+  return quotes.filter((q) => !done.has(bookKey(q)));
 }
 
 export function compareByDateId(a, b) {

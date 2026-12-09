@@ -1,6 +1,6 @@
 // R8 export. `quotes` is already the scope (filtered list or all).
-import { groupBooks, compareByDateId } from './books.js';
-import { serializeStore } from './format.js';
+import { groupBooks, compareByDateId, reconcileBooks } from './books.js';
+import { serializeStore, isRealDate } from './format.js';
 
 function block(q) {
   const lines = [];
@@ -25,6 +25,8 @@ export function toMarkdown(quotes) {
 }
 
 // 13.4: the JSON array is date ascending, then id ascending.
-export function toJson(quotes) {
-  return serializeStore([...quotes].sort(compareByDateId));
+// R33: version 2, with the book entries of the quotes in scope (a book without an entry is written as reading).
+export function toJson(quotes, books = []) {
+  const list = [...quotes].sort(compareByDateId);
+  return serializeStore(list, reconcileBooks(list, books, isRealDate));
 }

@@ -224,8 +224,10 @@ async function importFile(e) {
   const p = parseStore(await f.text());
   if (p.status !== 'ok') S.msg = 'İçe aktarılamadı';
   else {
-    const r = store.importQuotes(p.quotes);
-    S.msg = r.ok ? `${r.added} alıntı eklendi` + (r.rejected ? `, ${r.rejected} okunamadı` : '') : 'Kaydedilemedi: yer yok; dışa aktar';
+    const r = store.importQuotes(p.quotes, p.books ?? []);
+    S.msg = r.ok
+      ? `${r.added} alıntı eklendi` + (r.inDone ? `; ${r.inDone} tanesi biten kitaplarda` : '') + (r.rejected ? `, ${r.rejected} okunamadı` : '')
+      : 'Kaydedilemedi: yer yok; dışa aktar';
   }
   render();
 }
@@ -248,7 +250,7 @@ function flash(text) {
 }
 function modalView() {
   const m = S.modal;
-  const text = m.raw ?? (m.fmt === 'json' ? toJson(m.list) : toMarkdown(m.list));
+  const text = m.raw ?? (m.fmt === 'json' ? toJson(m.list, store.snapshot().books) : toMarkdown(m.list));
   const area = h('textarea', { class: 'f exp', readonly: true, 'data-tap': '' });
   area.value = text;
   const err = h('div', { class: 'msg' });

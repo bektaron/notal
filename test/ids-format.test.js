@@ -59,14 +59,14 @@ test('R1 key order and unknown keys kept after edited', () => {
 test('R1 example file equals the export of the same object', () => {
   const obj = { id: '20261208T154500Z-k3x9', title: 'Suç ve Ceza', author: 'Dostoyevski', page: '112', quote: 'A\nB', note: 'N', tags: ['Felsefe', 'Ahlak'], date: '2026-12-08', edited: '' };
   const text = serializeStore([obj]);
-  assert.ok(text.startsWith('{\n  "version": 1,\n  "quotes": [\n    {\n      "id": "20261208T154500Z-k3x9",'));
+  assert.ok(text.startsWith('{\n  "version": 2,\n  "quotes": [\n    {\n      "id": "20261208T154500Z-k3x9",'));
   assert.ok(text.endsWith('\n') && !text.includes('\r'));
-  assert.deepEqual(JSON.parse(text), { version: 1, quotes: [obj] });
+  assert.deepEqual(JSON.parse(text), { version: 2, quotes: [obj], books: [] });
 });
 
 test('store: empty, newer, corrupt, skipped elements', () => {
   assert.deepEqual(parseStore(null).quotes, []);
-  assert.equal(parseStore('{"version":2,"quotes":[]}').status, 'newer');
+  assert.equal(parseStore('{"version":3,"quotes":[]}').status, 'newer');
   for (const bad of ['not json', '{"quotes":[]}', '{"version":0,"quotes":[]}', '{"version":"1","quotes":[]}', '{"version":1.5,"quotes":[]}', '{"version":1}', '[]', 'null']) {
     assert.equal(parseStore(bad).status, 'corrupt', bad);
   }
