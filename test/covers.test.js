@@ -122,11 +122,12 @@ test('R20 / R36: Turkish letters in the book key resolve to the same cover as th
   assert.deepEqual(await ps.getCover(bookKey({ title: 'Ilık Rüzgâr', author: 'Ada Örnek' })), { status: 'missing' });
 });
 
-test('B8: shell version 7 in shell.json, sw.js and app.js; the store is copied to yedek-s7 once', () => {
+test('B8: shell version (7 or later) agrees in shell.json, sw.js and app.js; the store is copied to yedek-s7 once', () => {
   const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8');
-  assert.equal(JSON.parse(read('shell.json')).version, 7);
-  assert.match(read('sw.js'), /const VERSION = 7;/);
-  assert.match(read('app.js'), /const SHELL_VERSION = 7;/);
+  const v = JSON.parse(read('shell.json')).version; // slice 4 raised it to 8 (test/zipexport.test.js)
+  assert.ok(v >= 7);
+  assert.match(read('sw.js'), new RegExp(`const VERSION = ${v};`));
+  assert.match(read('app.js'), new RegExp(`const SHELL_VERSION = ${v};`));
   const m = new Map([[STORE_KEY, '{"version":2,"quotes":[],"books":[]}\n']]);
   const s = { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, v); } };
   assert.equal(backupOnce(s, 7), 'written');

@@ -3,7 +3,7 @@
 const PREFIX = 'kitap-';
 // Browsers re-install a service worker only when the bytes of sw.js change, so the shell version is
 // written here too; a test fails when it differs from shell.json. Raise both together.
-const VERSION = 7;
+const VERSION = 8;
 
 async function shell() {
   const res = await fetch('./shell.json', { cache: 'no-store' });

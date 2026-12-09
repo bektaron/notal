@@ -9,11 +9,12 @@ import { joinLines } from './src/lines.js';
 import { bookKey, openQuotes } from './src/books.js';
 import { readingChips, currentBook, doneBooks, groupByBook, groupByDate, groupByTag, flatten } from './src/views.js';
 import { createPicStore, idbBackend } from './src/picstore.js';
+import { buildZip, zipWanted, scopeBooks, readyText } from './src/zipexport.js';
 
 const NOTICE_R14 = 'Kayıtlar yalnız bu telefonda. Safari 7 gün hiç açılmazsa silebilir; dışa aktarıp yedekle.';
 const HINT_R18 = "Kameradan metin: klavyedeki simgeye bas. Simge yoksa Notlar'da tara, buraya yapıştır.";
 // B8: the shell version of this code; a test keeps it equal to shell.json.
-const SHELL_VERSION = 7;
+const SHELL_VERSION = 8;
 const MONTHS = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
 
 let storage;
@@ -527,8 +528,78 @@ async function importFile(e) {
 // ---------- export modal ----------
 function openExport(list, fmt = 'md') {
   if (!list.length) { S.msg = 'Dışa aktarılacak alıntı yok'; if (refs.msg) refs.msg.textContent = S.msg; return flash(S.msg); }
-  S.modal = { list, fmt, raw: null };
+  // zip (R41, R44, B4): wanted null while the covers are being checked, then true/false; file once built.
+  S.modal = { list, fmt, raw: null, zip: { wanted: null, building: false, file: null, share: false, link: false } };
   render();
+  checkZip(S.modal);
+}
+// R41: "Zip" only when the scope has a picture or a cover. Covers are read asynchronously, so the window
+// opens at once and the button joins it when the answer arrives (never when the picture store is closed, R40).
+async function checkZip(m) {
+  const z = m.zip;
+  if (!(await picstore.available())) { z.wanted = false; return; }
+  let wanted = zipWanted(m.list);
+  if (!wanted) {
+    for (const b of scopeBooks(m.list)) {
+      if ((await picstore.getCover(b.key)).status === 'ok') { wanted = true; break; }
+    }
+  }
+  z.wanted = wanted;
+  if (wanted && S.modal === m && refs.zipBox) drawZip(m, refs.zipBox, refs.exportMsg);
+}
+// B4: "Zip" builds the file; then "Paylaş" and "İndir" each call the platform inside their own tap.
+function drawZip(m, box, say) {
+  const z = m.zip;
+  if (!z.wanted) return box.replaceChildren();
+  if (!z.file) {
+    box.replaceChildren(tap({ class: 'btn sec', onclick: async () => {
+      if (z.building) return;
+      z.building = true;
+      say.textContent = 'Zip hazırlanıyor…';
+      let r;
+      try {
+        r = await buildZip({ quotes: m.list, books: store.snapshot().books, date: today(), source: picstore });
+      } catch {
+        r = { ok: false, text: 'Zip verilemedi; görseller bu telefonda kalır' };
+      } finally { z.building = false; }
+      if (S.modal !== m) return;
+      // A re-render meanwhile (Markdown/JSON chip) drew a new window: write into the one on screen.
+      if (refs.zipBox && refs.exportMsg) { box = refs.zipBox; say = refs.exportMsg; }
+      if (!r.ok) { say.textContent = r.text; return; }
+      let file = null;
+      try {
+        file = new File([r.bytes], r.name, { type: 'application/zip' });
+        z.share = typeof navigator.share === 'function' && !!(navigator.canShare && navigator.canShare({ files: [file] }));
+      } catch { z.share = false; }
+      z.link = !!file && typeof URL.createObjectURL === 'function';
+      if (!z.share && !z.link) { say.textContent = 'Zip verilemedi; görseller bu telefonda kalır'; return; }
+      z.file = file;
+      say.textContent = readyText(r.missing);
+      drawZip(m, box, say);
+    } }, 'Zip'));
+    return;
+  }
+  const share = () => {
+    const fail = (err) => {
+      if (err && err.name === 'AbortError') return; // R44: a cancelled share shows nothing
+      say.textContent = z.link ? "Paylaşılamadı; İndir'i dene" : 'Zip verilemedi; görseller bu telefonda kalır';
+    };
+    try { navigator.share({ files: [z.file] }).catch(fail); } catch (err) { fail(err); }
+  };
+  const download = () => {
+    try {
+      const u = URL.createObjectURL(z.file);
+      const a = h('a', { href: u, download: z.file.name });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(u), 60000);
+    } catch { say.textContent = 'Zip verilemedi; görseller bu telefonda kalır'; }
+  };
+  box.replaceChildren(
+    h('div', { class: 'hint' }, z.file.name), // tells the zip's "Paylaş" from the text's
+    z.share ? tap({ class: 'btn', onclick: share }, 'Paylaş') : '',
+    z.link ? tap({ class: 'btn sec', onclick: download }, 'İndir') : '');
 }
 function openRaw() {
   const r = store.rawExport();
@@ -554,10 +625,13 @@ function modalView() {
     tap({ class: 'chip' + (m.fmt === 'json' ? ' on' : ''), onclick: () => { m.fmt = 'json'; render(); } }, 'JSON')];
   const share = typeof navigator.share === 'function'
     ? tap({ class: 'btn sec', onclick: async () => { try { await navigator.share({ text }); } catch { /* cancelled: nothing */ } } }, 'Paylaş') : '';
+  // R41: the zip row stays empty until checkZip finds a picture or a cover in the scope.
+  const zipBox = h('div', { class: 'zipbox' });
+  if (m.zip) { refs.zipBox = zipBox; refs.exportMsg = err; drawZip(m, zipBox, err); }
   return h('div', { class: 'modal' },
     h('div', { class: 'top' }, 'Dışa aktar'),
     h('div', { class: 'body' }, h('div', { class: 'chips' }, ...fmtBtns), area),
-    h('div', { class: 'dock' }, err, copy, share, tap({ class: 'btn sec', onclick: () => { S.modal = null; render(); } }, 'Kapat')));
+    h('div', { class: 'dock' }, err, copy, share, zipBox, tap({ class: 'btn sec', onclick: () => { S.modal = null; render(); } }, 'Kapat')));
 }
 
 // ---------- start ----------
