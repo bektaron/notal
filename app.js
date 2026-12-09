@@ -6,6 +6,8 @@ import { searchQuotes, fold } from './src/search.js';
 import { toMarkdown, toJson } from './src/export.js';
 import { suggest, authorForTitle } from './src/suggest.js';
 import { joinLines } from './src/lines.js';
+import { bookKey, openQuotes } from './src/books.js';
+import { readingChips, currentBook, doneBooks, groupByBook, groupByDate, groupByTag, flatten } from './src/views.js';
 
 const NOTICE_R14 = 'Kayıtlar yalnız bu telefonda. Safari 7 gün hiç açılmazsa silebilir; dışa aktarıp yedekle.';
 const HINT_R18 = "Kameradan metin: klavyedeki simgeye bas. Simge yoksa Notlar'da tara, buraya yapıştır.";
@@ -30,9 +32,26 @@ function niceDate(s) {
   const [y, m, d] = s.split('-').map(Number);
   return m >= 1 && m <= 12 ? `${d} ${MONTHS[m - 1]} ${y}` : s;
 }
-const blank = () => ({ quote: '', title: '', author: '', page: '', note: '', tagsText: '', date: today() });
+// R28: a new form starts with the book of the most recently saved quote while that book is reading.
+const blank = () => {
+  const s = store.snapshot();
+  const b = currentBook(s.quotes, s.books);
+  return { quote: '', title: b ? b.title : '', author: b ? b.author : '', page: '', note: '', tagsText: '', date: today() };
+};
 
-const S = { screen: 'yeni', form: blank(), editId: null, q: '', tag: '', modal: null, msg: '', undo: null, field: 'title' };
+// R32: the list view is kept outside the data; unreadable or unwritable → Notlar (A11).
+const VIEWS = [['notlar', 'Notlar'], ['kitap', 'Kitap'], ['tarih', 'Tarih'], ['etiket', 'Etiket']];
+function loadView() {
+  try {
+    const v = window.localStorage.getItem('notal.view');
+    return VIEWS.some(([k]) => k === v) ? v : 'notlar';
+  } catch { return 'notlar'; }
+}
+function saveView(v) {
+  try { window.localStorage.setItem('notal.view', v); } catch { /* stays for this visit only */ }
+}
+
+const S = { screen: 'yeni', form: blank(), editId: null, q: '', tag: '', modal: null, sheet: null, msg: '', undo: null, field: 'title', view: loadView() };
 
 function h(tag, attrs = {}, ...kids) {
   const el = document.createElement(tag);
@@ -50,13 +69,14 @@ const tap = (attrs, ...kids) => h('button', { type: 'button', 'data-tap': '', ..
 const root = document.getElementById('app');
 let refs = {};
 
+// R30: every screen except the full export and Biten kitaplar sees only quotes of books that are not done.
 function allQuotes() {
-  return store.snapshot().quotes;
+  const s = store.snapshot();
+  return openQuotes(s.quotes, s.books);
 }
 function visible() {
   const r = searchQuotes(allQuotes(), S.q, S.tag);
-  const list = [...r.quotes].sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : a.id < b.id ? 1 : -1));
-  return { list, similar: r.similar };
+  return { list: flatten(S.view, r.quotes, store.snapshot().books), raw: r.quotes, similar: r.similar };
 }
 
 function statusLines() {
@@ -78,15 +98,18 @@ function setMsg(text) {
 function render() {
   refs = {};
   root.replaceChildren();
-  const top = h('div', { class: 'top' }, { yeni: S.editId ? 'Alıntıyı düzenle' : 'Yeni alıntı', liste: 'Liste', ayarlar: 'Ayarlar' }[S.screen]);
+  const top = h('div', { class: 'top' }, { yeni: S.editId ? 'Alıntıyı düzenle' : 'Yeni alıntı', liste: 'Liste', ayarlar: 'Ayarlar', biten: 'Biten kitaplar' }[S.screen]);
   const body = h('div', { class: 'body' });
   const dock = h('div', { class: 'dock' });
   if (S.screen === 'yeni') yeni(body, dock);
   else if (S.screen === 'liste') liste(body, dock);
+  else if (S.screen === 'biten') biten(body, dock);
   else ayarlar(body, dock);
+  const navOn = S.screen === 'biten' ? 'ayarlar' : S.screen;
   const nav = h('nav', { class: 'nav' }, ...['yeni', 'liste', 'ayarlar'].map((k) =>
-    tap({ class: S.screen === k ? 'on' : '', 'data-action': k === 'yeni' ? 'yeni' : null, onclick: () => go(k) }, { yeni: 'Yeni', liste: 'Liste', ayarlar: 'Ayarlar' }[k])));
+    tap({ class: navOn === k ? 'on' : '', 'data-action': k === 'yeni' ? 'yeni' : null, onclick: () => go(k) }, { yeni: 'Yeni', liste: 'Liste', ayarlar: 'Ayarlar' }[k])));
   root.append(top, body, dock.childNodes.length ? dock : '', nav);
+  if (S.sheet) root.append(sheetView());
   if (S.modal) root.append(modalView());
   if (typeof fit === 'function') fit(); // a re-render can drop the focused field without a focusout
 }
@@ -126,16 +149,31 @@ function yeni(body, dock) {
         el.value = v; f[fld] = v;
         if (fld === 'title' && !author.value) { author.value = authorForTitle(allQuotes(), v); f.author = author.value; }
         drawSugg();
+        drawBooks();
       } }, v)));
   };
   tags.addEventListener('input', drawTags);
+  // R28 / A10: reading-book chips above Kaydet; suggestions (R16) only while title or author has focus.
+  const books = h('div', { class: 'chips bookchips' });
+  const drawBooks = () => {
+    const s = store.snapshot();
+    const cur = bookKey({ title: title.value, author: author.value });
+    books.replaceChildren(...readingChips(openQuotes(s.quotes, s.books), s.books).map((b) =>
+      tap({ class: 'chip' + (b.key === cur ? ' on' : ''), onclick: () => {
+        title.value = b.title; f.title = b.title; author.value = b.author; f.author = b.author;
+        drawBooks();
+      } }, b.label)));
+  };
   for (const [el, fld] of [[title, 'title'], [author, 'author']]) {
     el.addEventListener('focus', () => { S.field = fld; drawSugg(); });
-    el.addEventListener('input', () => { S.field = fld; drawSugg(); });
+    el.addEventListener('input', () => { S.field = fld; drawSugg(); drawBooks(); });
+    el.addEventListener('blur', () => setTimeout(() => {
+      if (document.activeElement !== title && document.activeElement !== author) sugg.replaceChildren();
+    }, 250));
   }
   const undoBtn = tap({ class: 'chip tag', onclick: () => { if (S.undo !== null) { quote.value = S.undo; f.quote = S.undo; S.undo = null; } } }, 'Geri al');
   body.append(
-    allQuotes().length === 0 ? h('div', { class: 'notice' }, NOTICE_R14) : '', // R14: first open, empty store
+    store.snapshot().quotes.length === 0 ? h('div', { class: 'notice' }, NOTICE_R14) : '', // R14: first open, empty store
     field('Alıntı', quote),
     h('div', { class: 'hint' }, HINT_R18),
     h('div', { class: 'row2' },
@@ -145,8 +183,9 @@ function yeni(body, dock) {
     S.editId ? tap({ class: 'btn sec', onclick: () => { S.editId = null; S.form = blank(); S.screen = 'liste'; render(); } }, 'Vazgeç') : '',
   );
   drawTags();
+  drawBooks();
   refs.msg = h('div', { class: 'msg' }, S.msg);
-  dock.append(refs.msg, sugg, tap({ class: 'btn', 'data-action': 'kaydet', onclick: save }, S.editId ? 'Güncelle' : 'Kaydet'));
+  dock.append(refs.msg, sugg, books, tap({ class: 'btn', 'data-action': 'kaydet', onclick: save }, S.editId ? 'Güncelle' : 'Kaydet'));
 }
 
 function save() {
@@ -157,7 +196,8 @@ function save() {
   if (!r.ok) return setMsg('Kaydedilemedi: yer yok; dışa aktar');
   const wasEdit = !!S.editId;
   S.editId = null; S.form = blank(); S.undo = null;
-  S.msg = r.persisted ? (r.unchanged ? 'Değişiklik yok' : 'Kaydedildi') : 'Bellekte tutuldu; dışa aktar';
+  S.msg = (r.persisted ? (r.unchanged ? 'Değişiklik yok' : 'Kaydedildi') : 'Bellekte tutuldu; dışa aktar') +
+    (r.reopened ? ` · Kitap yeniden açıldı: ${r.quote.title}` : ''); // R27
   S.screen = wasEdit ? 'liste' : 'yeni';
   render();
 }
@@ -185,21 +225,45 @@ function liste(body, dock) {
   const seen = new Set();
   const tags = [];
   for (const q of all) for (const t of q.tags) if (!seen.has(fold(t))) { seen.add(fold(t)); tags.push(t); }
+  // A tag that no open quote carries any more (its book was closed) cannot stay as an invisible filter.
+  if (S.tag && !tags.some((t) => fold(t) === fold(S.tag))) S.tag = '';
   const listBox = h('div', { class: 'listbox' });
   const count = h('div', { class: 'hint' });
+  const emptyText = () => (all.length ? 'Sonuç yok' : store.snapshot().quotes.length ? "Okunan kitap yok; bitenler Ayarlar'da." : NOTICE_R14);
+  // R32: the view groups what search (R6) and the tag filter (R7) left.
   const draw = () => {
-    const { list, similar } = visible();
-    listBox.replaceChildren(...(list.length ? list.map(card) : [h('div', { class: 'notice' }, all.length ? 'Sonuç yok' : NOTICE_R14)]));
+    const { list, raw, similar } = visible();
+    let nodes;
+    if (!list.length) nodes = [h('div', { class: 'notice' }, emptyText())];
+    else if (S.view === 'kitap') {
+      const s = store.snapshot();
+      const total = new Map();
+      for (const q of openQuotes(s.quotes, s.books)) total.set(bookKey(q), (total.get(bookKey(q)) ?? 0) + 1);
+      nodes = groupByBook(raw, s.books).flatMap((g) => [
+        h('div', { class: 'grp' },
+          h('span', { class: 't' }, `${g.label}${g.author && g.label === g.title ? ' — ' + g.author : ''} · ${g.quotes.length}`),
+          tap({ class: 'chip', onclick: () => { S.sheet = { key: g.key, title: g.title, count: total.get(g.key) ?? g.quotes.length }; render(); } }, 'Bitti')),
+        ...g.quotes.map(card)]);
+    } else if (S.view === 'tarih') {
+      nodes = groupByDate(raw).flatMap((m) => [h('div', { class: 'grp' }, m.label),
+        ...m.days.flatMap((d) => [d.label ? h('div', { class: 'sub' }, d.label) : '', ...d.quotes.map(card)])]);
+    } else if (S.view === 'etiket') {
+      nodes = groupByTag(raw).flatMap((g) => [h('div', { class: 'grp' }, g.label === 'Etiketsiz' ? g.label : '#' + g.label), ...g.quotes.map(card)]);
+    } else nodes = list.map(card);
+    listBox.replaceChildren(...nodes.filter(Boolean));
     count.textContent = (similar ? 'benzer sonuçlar · ' : '') + `${list.length} alıntı`;
   };
+  const views = h('div', { class: 'chips' }, ...VIEWS.map(([k, t]) =>
+    tap({ class: 'chip' + (S.view === k ? ' on' : ''), onclick: () => { S.view = k; saveView(k); render(); } }, t)));
   body.append(
     ...statusLines().map((l) => h('div', { class: 'notice' }, l)),
+    S.msg ? h('div', { class: 'msg' }, S.msg) : '',
     h('div', { class: 'chips' }, ...tags.map((t) => tap({ class: 'chip tag' + (S.tag && fold(S.tag) === fold(t) ? ' on' : ''), onclick: () => { S.tag = S.tag && fold(S.tag) === fold(t) ? '' : t; render(); } }, '#' + t))),
     listBox);
   const search = h('input', { class: 'f', type: 'search', placeholder: 'Ara…', 'data-tap': '', 'data-action': 'ara', autocomplete: 'off' });
   search.value = S.q;
   search.addEventListener('input', () => { S.q = search.value; draw(); });
-  dock.append(search, count, tap({ class: 'btn sec', 'data-action': 'disa', onclick: () => openExport(visible().list) }, 'Dışa aktar'));
+  dock.append(views, search, count, tap({ class: 'btn sec', 'data-action': 'disa', onclick: () => openExport(visible().list) }, 'Dışa aktar'));
   draw();
 }
 
@@ -211,11 +275,59 @@ function ayarlar(body) {
     ...statusLines().map((l) => h('div', { class: 'notice' }, l)),
     h('div', { class: 'msg' }, S.msg),
     h('div', { class: 'set' },
-      tap({ class: 'row', onclick: () => openExport(allQuotes(), 'md') }, 'Hepsini Markdown olarak dışa aktar'),
-      tap({ class: 'row', onclick: () => openExport(allQuotes(), 'json') }, 'Hepsini JSON olarak dışa aktar'),
+      tap({ class: 'row', onclick: () => { S.screen = 'biten'; S.msg = ''; render(); } }, `Biten kitaplar (${doneBooks(s.quotes, s.books).length})`)),
+    h('div', { class: 'set' },
+      // A3: the full backup includes the quotes of done books.
+      tap({ class: 'row', onclick: () => openExport(s.quotes, 'md') }, 'Tüm kayıtları Markdown olarak dışa aktar'),
+      tap({ class: 'row', onclick: () => openExport(s.quotes, 'json') }, 'Tüm kayıtları JSON olarak dışa aktar'),
       (s.status === 'corrupt' || s.status === 'newer') ? tap({ class: 'row', onclick: openRaw }, 'Ham kaydı dışa aktar') : '',
       h('label', { class: 'row', 'data-tap': '' }, 'İçe aktar (JSON)', file)),
-    h('div', { class: 'set' }, h('div', { class: 'row' }, `Kayıt sayısı: ${s.quotes.length}`), h('div', { class: 'row' }, 'Kayıt sürümü: 1')));
+    h('div', { class: 'set' }, h('div', { class: 'row' }, `Kayıt sayısı: ${s.quotes.length}`), h('div', { class: 'row' }, 'Kayıt sürümü: 2')));
+}
+
+// R31: done books, each with export and reopen; nothing here deletes.
+function biten(body, dock) {
+  const s = store.snapshot();
+  const list = doneBooks(s.quotes, s.books);
+  const quotesOf = (k) => s.quotes.filter((q) => bookKey(q) === k);
+  body.append(
+    h('div', { class: 'msg' }, S.msg),
+    ...(list.length ? list.map((b) => h('div', { class: 'card' },
+      h('div', { class: 'note' }, b.label + (b.author && b.label === b.title ? ' — ' + b.author : '')),
+      h('div', { class: 'meta' }, `${b.count} not · ${niceDate(b.closed)}`),
+      h('div', { class: 'row2' },
+        tap({ class: 'chip grow', onclick: () => openExport(quotesOf(b.key), 'md') }, 'Dışa aktar'),
+        tap({ class: 'chip grow', onclick: () => {
+          const r = store.setStatus(b.key, 'reading', today());
+          S.msg = r.ok ? `Yeniden açıldı: ${b.title}` : failText(r);
+          render();
+        } }, 'Yeniden aç'))))
+      : [h('div', { class: 'notice' }, 'Biten kitap yok')]));
+  dock.append(tap({ class: 'btn sec', onclick: () => { S.screen = 'ayarlar'; S.msg = ''; render(); } }, 'Geri'));
+}
+
+function failText(r) {
+  if (r.reason === 'full') return 'Kaydedilemedi: yer yok; dışa aktar';
+  if (r.missing) return 'Kitap bulunamadı';
+  return 'Kaydedilemedi';
+}
+
+// R29: closing a book asks once, then opens the export of that book's quotes.
+function sheetView() {
+  const m = S.sheet;
+  const close = () => { S.sheet = null; render(); };
+  return h('div', { class: 'sheet' },
+    h('div', { class: 'panel' },
+      h('div', { class: 'note' }, `${m.title} bitti olarak işaretlensin mi? Notları telefondaki listeden kalkar, silinmez. (${m.count} not)`),
+      tap({ class: 'btn', onclick: () => {
+        const quotes = store.snapshot().quotes.filter((q) => bookKey(q) === m.key);
+        const r = store.setStatus(m.key, 'done', today());
+        S.sheet = null;
+        if (!r.ok) { S.msg = failText(r); render(); return; }
+        if (!S.editId) S.form = blank(); // R28: the closed book no longer prefills the form
+        openExport(quotes, 'md');
+      } }, 'Bitti, dışa aktar'),
+      tap({ class: 'btn sec', onclick: close }, 'Vazgeç')));
 }
 
 async function importFile(e) {

@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "files": [
     "./",
     "./index.html",
@@ -16,6 +16,7 @@
     "./src/search.js",
     "./src/store.js",
     "./src/suggest.js",
-    "./src/tags.js"
+    "./src/tags.js",
+    "./src/views.js"
   ]
 }
