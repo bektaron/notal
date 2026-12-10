@@ -46,8 +46,11 @@ export function dateValue(d) {
 }
 
 // R51 + G3. book: { title, author, opened, closed, status }; today: 'YYYY-MM-DD'. LF lines, ends with "---".
-export function frontmatter(book, today) {
+// ISBN R71: props ([{ name, value }], values already rendered) go last, before the closing `---`, where the
+// importer inserts them into an existing note; a `checkOnly` prop is not written.
+export function frontmatter(book, today, props = []) {
   const bitis = book.status === 'done' ? book.closed : '';
+  const extra = props.filter((p) => !p.checkOnly).map((p) => `${p.name}: ${p.value}`);
   return [
     '---',
     'tip: kart',
@@ -62,6 +65,7 @@ export function frontmatter(book, today) {
     `bitis: ${dateValue(bitis)}`,
     'aciklama: >',
     "  NotAl'dan aktarılan okuma notları.",
+    ...extra,
     '---',
   ].join('\n');
 }
@@ -106,8 +110,8 @@ export function renderBlock(q, pictures = []) {
 
 // A new note (R51, R52): frontmatter, title line, the cover line when given, the blocks; each part
 // separated by one blank line; LF; ends with one newline.
-export function renderNote(book, today, { cover = '', blocks = [] } = {}) {
-  const parts = [frontmatter(book, today), titleLine(book.title, book.author)];
+export function renderNote(book, today, { cover = '', blocks = [], props = [] } = {}) {
+  const parts = [frontmatter(book, today, props), titleLine(book.title, book.author)];
   if (cover) parts[1] += '\n\n' + embed(cover);
   return parts[0] + '\n' + parts[1] + '\n\n' + blocks.join('\n\n') + '\n';
 }

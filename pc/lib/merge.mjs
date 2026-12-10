@@ -10,6 +10,7 @@ import { key } from '../../src/search.js';
 import { slug } from '../../src/slug.js';
 import { scopeBooks } from '../../src/zipexport.js';
 import { savedAt } from '../../src/views.js';
+import { toIsbn13 } from '../../src/isbn.js';
 import { readNotal, SAFE_ID } from './unzip.mjs';
 import { notalValue, renderBlock, renderNote, oneLine } from './render.mjs';
 
@@ -282,6 +283,35 @@ export function editFrontmatter(text, edits) {
   return { text: changed ? note.bom + joinLines(note.lines) : text, changed, kept, missing };
 }
 
+// ISBN R71: properties inserted as lines before the closing `---`, in the note's own newline, the BOM kept. A
+// property is absent when it has no line or an empty value (G3); an empty line is replaced where it stands,
+// a missing one goes in before `---`. A non-empty value is never touched; a differing `isbn` (digits only) is
+// returned in `kept`, as editFrontmatter does. props: [{ name, value, checkOnly }] with value the rendered
+// YAML value; a `checkOnly` prop is never written, only compared.
+// Returns { text, changed, wrote: [names], kept: [{ name, note, phone }] }.
+export function insertProps(text, props) {
+  const note = parseNote(text);
+  const wrote = [];
+  const kept = [];
+  const add = [];
+  for (const p of props) {
+    const line = `${p.name}: ${p.value}`;
+    const f = fmField(note, p.name);
+    if (!p.checkOnly && !f) { add.push(line); wrote.push(p.name); continue; }
+    if (!f) continue;
+    // Lead fix 1: an empty value followed by an indented line (a YAML list or block) is not empty: kept.
+    const next = f.index + 1 < note.close ? note.lines[f.index + 1][0] : '';
+    const block = isEmptyValue(f.raw) && f.raw.trim() === '' && /^\s+\S/.test(next);
+    if (block) { kept.push({ name: p.name, note: next.trim(), phone: unquote(p.value) }); continue; }
+    if (!p.checkOnly && isEmptyValue(f.raw)) { note.lines[f.index][0] = line; wrote.push(p.name); continue; }
+    if (isEmptyValue(f.raw)) continue;
+    if (p.name === 'isbn' && f.value.replace(/\D/g, '') !== unquote(p.value)) kept.push({ name: 'isbn', note: f.value, phone: unquote(p.value) });
+  }
+  if (!wrote.length) return { text, changed: false, wrote, kept };
+  if (add.length) note.lines.splice(note.close, 0, ...add.map((l) => [l, note.eol]));
+  return { text: note.bom + joinLines(note.lines), changed: true, wrote, kept };
+}
+
 // R54: blocks (LF text) at the end of the note after one blank line, in the note's own newline.
 export function appendBlocks(text, blocks, eol) {
   const add = blocks.join('\n\n').replace(/\n/g, eol) + eol;
@@ -323,6 +353,39 @@ function quotePictures(w, q, z, dirAbs, dirRel, seen, issues) {
 
 const bookLabel = (t, a) => (a ? `${t} — ${a}` : t);
 
+// ISBN R71: a YAML double-quoted value that stays on one line. JSON.stringify escapes the C0 controls; the
+// line breaks it leaves raw (U+0085, U+2028, U+2029) are escaped too.
+const LINE_SEPS = new RegExp('[' + String.fromCharCode(0x85, 0x2028, 0x2029) + ']', 'g');
+// Lead fixes 2 and 3: web text (BKM) as one line without C0/C1 controls, BOM or surrogate halves, trimmed and
+// cut to `max` characters. The class is built from code points so the source holds no raw control.
+const ch = (c) => String.fromCharCode(c);
+const WEB_STRIP = new RegExp(`[${ch(0)}-${ch(0x1f)}${ch(0x7f)}-${ch(0x9f)}${ch(0xfeff)}${ch(0xd800)}-${ch(0xdfff)}]`, 'g');
+export const WEB_MAX = 200;
+export const webText = (s, max = WEB_MAX) => oneLine(s).replace(WEB_STRIP, '').trim().slice(0, max).trim();
+
+export const propValue = (s) => JSON.stringify(oneLine(s).trim()).replace(LINE_SEPS, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+
+// ISBN R71: the properties a book gets from its pre-pass info. Found: isbn and yayinevi (yayinevi only when
+// BKM names a publisher); not found and the dry run: isbn; failure or no info: none.
+export function isbnProps(info) {
+  if (!info || info.status === 'fail') return [];
+  const props = [{ name: 'isbn', value: `"${info.isbn}"` }];
+  const publisher = info.status ? '' : webText(info.publisher);
+  if (publisher) props.push({ name: 'yayinevi', value: propValue(publisher) });
+  return props;
+}
+
+// ISBN R72: a found book whose BKM title or author differs (by key) from the phone's; an empty BKM value is
+// not compared. Returns the report line or null.
+export function isbnDifference(book, info) {
+  if (!info || info.status) return null;
+  const t = webText(info.title);
+  const a = webText(info.author);
+  const differs = (bkm, phone) => bkm !== '' && key(bkm) !== key(oneLine(phone).trim());
+  if (!differs(t, book.title) && !differs(a, book.author)) return null;
+  return `Telefonda: ${bookLabel(oneLine(book.title).trim(), oneLine(book.author).trim())} · BKM: ${bookLabel(t, a)}`;
+}
+
 function sortQuotes(list) {
   return [...list].sort((a, b) => compareByDateId({ date: String(a.date ?? ''), id: a.id }, { date: String(b.date ?? ''), id: b.id }));
 }
@@ -333,9 +396,19 @@ function importBook(ctx, sb, quotes, rejected) {
   const entry = books.get(sb.key) ?? { status: 'reading', opened: '', closed: '' };
   const author = quotes[0]?.author ?? rejected[0]?.author ?? '';
   const book = { title: sb.title, author: typeof author === 'string' ? author : '', status: entry.status, opened: entry.opened, closed: entry.closed };
-  const res = { title: book.title, author: book.author, label: bookLabel(oneLine(book.title).trim(), oneLine(book.author).trim()), action: 'none', note: null, added: 0, pictures: 0, cover: false, issues: [], changed: [], skip: null };
+  const res = { title: book.title, author: book.author, label: bookLabel(oneLine(book.title).trim(), oneLine(book.author).trim()), action: 'none', note: null, added: 0, pictures: 0, cover: false, issues: [], changed: [], skip: null, props: [], isbn: null };
   for (const r of rejected) res.issues.push(`Alıntı alınmadı (${r.reason}): ${String(r.quote.id)}`);
   if (!quotes.length) return res;
+
+  // ISBN R68–R72: the pre-pass result of this book (none when the book was not asked about).
+  const info = ctx.isbnInfo.get(sb.key);
+  if (info) res.isbn = info.status ?? 'found';
+  const props = isbnProps(info);
+  // R71: a phone ISBN not asked about (his note has one, or the lookup failed) is still compared with his.
+  const phoneIsbn = typeof entry.isbn === 'string' && toIsbn13(entry.isbn) === entry.isbn ? entry.isbn : '';
+  if (phoneIsbn && !props.length) props.push({ name: 'isbn', value: `"${phoneIsbn}"`, checkOnly: true });
+  const diff = isbnDifference(book, info);
+  if (diff) res.issues.push(diff);
 
   const value = notalValue(book.title, book.author);
   const sorted = sortQuotes(quotes);
@@ -384,7 +457,7 @@ function importBook(ctx, sb, quotes, rejected) {
       res.pictures += pics.length;
       blocks.push(renderBlock(q, pics));
     }
-    const text = renderNote(book, today, { cover, blocks });
+    const text = renderNote(book, today, { cover, blocks, props });
     const r = writeNote(w, file, (cur) => {
       if (cur !== null) throw new Error('note appeared');
       return text;
@@ -396,6 +469,7 @@ function importBook(ctx, sb, quotes, rejected) {
     }
     res.action = 'new';
     res.added = blocks.length;
+    res.props = props.filter((p) => !p.checkOnly).map((p) => p.name);
     return res;
   }
 
@@ -455,17 +529,22 @@ function importBook(ctx, sb, quotes, rejected) {
   let kept = [];
   let missing = [];
   let appended = 0;
+  let wroteProps = [];
   const r = writeNote(w, file, (cur) => {
     if (cur === null) throw new Error('note gone');
     if (!parseNote(cur)) throw new Error('frontmatter gone');
     const now = noteIds(cur);
     const add = blocks.filter((b) => !now.has(b.id));
+    // ISBN R71: guncelleme moves only when a block is appended, never for properties alone.
     const e = editFrontmatter(cur, add.length ? [...edits, { name: 'guncelleme', value: today, force: true }] : edits);
-    kept = e.kept;
+    // ISBN R71: the property check runs here, on the note as read again.
+    const p = insertProps(e.text, props);
+    kept = [...e.kept, ...p.kept];
     missing = e.missing.filter((n) => n !== 'guncelleme');
     appended = add.length;
-    if (!add.length && !e.changed) return null;
-    return add.length ? appendBlocks(e.text, add.map((b) => b.text), parseNote(cur).eol) : e.text;
+    wroteProps = p.wrote;
+    if (!add.length && !e.changed && !p.changed) return null;
+    return add.length ? appendBlocks(p.text, add.map((b) => b.text), parseNote(cur).eol) : p.text;
   });
   if (!r.ok) {
     res.action = 'skipped';
@@ -475,6 +554,7 @@ function importBook(ctx, sb, quotes, rejected) {
   for (const k of kept) res.issues.push(`Notta ${k.name}: ${k.note}, telefonda ${k.phone}; not korundu`);
   for (const n of missing) res.issues.push(`Notta ${n} satırı yok; eklenmedi`);
   res.added = appended;
+  res.props = r.wrote ? wroteProps : [];
   res.action = appended ? 'grew' : r.wrote ? 'updated' : 'none';
   return res;
 }
@@ -484,7 +564,7 @@ function importBook(ctx, sb, quotes, rejected) {
 // zipBytes: the zip; vault: the Felsefem root. Returns
 //   { status: 'rejected', reason } | { status: 'duplicate' } |
 //   { status: 'ok' | 'partial', books: [result], ignored, skippedQuotes }
-// opts: { dryRun, today, rename, wait } (rename / wait for tests).
+// opts: { dryRun, today, rename, wait, isbnInfo } (rename / wait for tests; isbnInfo: planIsbn's map, ISBN R68).
 export function runImport(zipBytes, vault, opts = {}) {
   const today = opts.today ?? localDay();
   const z = readNotal(zipBytes);
@@ -504,9 +584,12 @@ export function runImport(zipBytes, vault, opts = {}) {
   }
   // D2: the cover's file name is the zip's scope-unique slug; undefined = no cover, null = not a JPEG.
   const coverOf = (sb) => (z.covers.has(sb.slug) ? z.covers.get(sb.slug) : undefined);
-  const ctx = { vault, z, ledger, notes: scanNotes(vault), w, today, books, coverOf };
+  const isbnInfo = opts.isbnInfo instanceof Map ? opts.isbnInfo : new Map(); // ISBN R68: planIsbn's map
+  const ctx = { vault, z, ledger, notes: scanNotes(vault), w, today, books, coverOf, isbnInfo };
 
   const results = scope.map((sb) => importBook(ctx, sb, byKey.get(sb.key).quotes, byKey.get(sb.key).rejected));
   const skipped = results.some((r) => r.action === 'skipped');
-  return { status: skipped ? 'partial' : 'ok', books: results, ignored: z.ignored, skippedQuotes: z.skipped, today, dryRun: !!opts.dryRun };
+  // ISBN R73: books whose lookup failed; never a skip, never a change of status.
+  const isbnFailed = results.filter((r) => r.isbn === 'fail').length;
+  return { status: skipped ? 'partial' : 'ok', books: results, ignored: z.ignored, skippedQuotes: z.skipped, today, dryRun: !!opts.dryRun, isbnFailed };
 }

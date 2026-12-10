@@ -9,9 +9,11 @@ import { REPORTS_DIR } from './merge.mjs';
 // Review fix 5: zip data written into the report is single-line and G4-escaped.
 const safe = (s) => escapeText(oneLine(s));
 
+export const isbnFailLine = (n) => `ISBN bilgisi alınamadı: ${n} kitap`;
+
 export function hasReport(run) {
   if (run.status !== 'ok' && run.status !== 'partial') return false;
-  return run.ignored.length > 0 || run.skippedQuotes > 0 ||
+  return run.ignored.length > 0 || run.skippedQuotes > 0 || run.isbnFailed > 0 ||
     run.books.some((b) => b.skip || b.issues.length || b.changed.length);
 }
 
@@ -46,6 +48,8 @@ export function renderReport(run, zipName) {
     for (const n of run.ignored) out.push(`- Yok sayılan kayıt: ${safe(n)}`);
     if (run.skippedQuotes) out.push(`- Okunamayan alıntı: ${run.skippedQuotes}`);
   }
+  // ISBN R73: one line for every failed lookup, not one per book.
+  if (run.isbnFailed > 0) out.push('', '## ISBN', '', `- ${isbnFailLine(run.isbnFailed)}`);
   for (const b of run.books) {
     if (!b.skip && !b.issues.length && !b.changed.length) continue;
     out.push('', `## ${escapeTitle(b.title)}${b.author ? ' — ' + escapeTitle(b.author) : ''}`, '');

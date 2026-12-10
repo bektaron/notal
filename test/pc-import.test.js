@@ -136,7 +136,7 @@ test('R51 / R52 / G1 / G3: exact note text — full quote, picture-only quote, c
   assert.ok(rep.includes('- Görsel JPEG değil, yazılmadı: bozuk — ^q-20261210t101010z-abcd'));
   assert.ok(rep.includes('## Anlam Haritaları — Jordan B. Peterson'));
   const sum = JSON.parse(r.lines.at(-1).replace(/^NOTAL-OZET /, ''));
-  assert.deepEqual(sum, { durum: 'tamam', deneme: false, yeni_not: 3, buyuyen_not: 0, alinti: 4, gorsel: 2, atlanan_kitap: 0, rapor: 'outputs/reports/notal-aktarim-2026-12-10.md' });
+  assert.deepEqual(sum, { durum: 'tamam', deneme: false, yeni_not: 3, buyuyen_not: 0, alinti: 4, gorsel: 2, atlanan_kitap: 0, rapor: 'outputs/reports/notal-aktarim-2026-12-10.md', isbn_yazilan: 0, isbn_alinamayan: 0 });
   assert.ok(r.lines.includes('Yeni not: outputs/notlar/kitaplar/anlam-haritalari.md — 2 alıntı, 2 görsel, kapak'));
 });
 

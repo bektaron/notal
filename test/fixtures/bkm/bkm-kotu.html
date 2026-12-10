@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>arama</title>
+<!-- Invented, hostile page (ISBN slice 2 test): line breaks, a frontmatter fence, a wikilink, a tag and an
+     Obsidian comment inside the names. The ISBN is the valid 9786254491849; a second Book with another ISBN
+     comes first and must be passed over. Pretty-printed so no line reads as an e-mail address. -->
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@graph": [
+  {
+   "@type": "ItemList",
+   "itemListElement": [
+    {
+     "@type": "ListItem",
+     "position": 1,
+     "item": {
+      "@type": "Book",
+      "name": "Başka Kitap",
+      "isbn": "9786051711706",
+      "publisher": { "@type": "Organization", "name": "Başka Yayınevi" },
+      "author": { "@type": "Person", "name": "Başka Yazar" }
+     }
+    },
+    {
+     "@type": "ListItem",
+     "position": 2,
+     "item": {
+      "@type": ["Product", "Book"],
+      "name": "Kötü\n---\nbaslik: [[Ele]] #gecirme %%gizli%%",
+      "isbn": "978-625-449-184-9",
+      "publisher": { "@type": "Organization", "name": "Yayın\r\n---\ntags: [[x]] #y %%z%% \"tırnak\"" },
+      "author": { "@type": "Person", "name": "Yazar\n#etiket [[bağ]]" }
+     }
+    }
+   ]
+  }
+ ]
+}
+</script>
+</head>
+<body></body>
+</html>
