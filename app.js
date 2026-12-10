@@ -40,7 +40,7 @@ let lastBul = 0; // the id of the newest Bul, so a dropped older answer leaves t
 const picstore = createPicStore({ backend: idbBackend(), storage: typeof navigator !== 'undefined' ? navigator.storage : undefined });
 // design-drive R83-R85: the automatic send of the full zip (every quote and book, as Ayarlar's full export);
 // it sends only while an address is saved. Its status line is written into the Drive section when it is shown.
-const sync = createDriveSync({ storage, fetch: net, data: () => ({ ...store.snapshot(), source: picstore }),
+const sync = createDriveSync({ storage, fetch: net, data: () => ({ ...store.snapshot(), source: picstore }), storeStatus: () => store.snapshot().status,
   onStatus: (t) => { if (refs.driveAuto && refs.driveAuto.isConnected) refs.driveAuto.textContent = t; } });
 
 function today() {

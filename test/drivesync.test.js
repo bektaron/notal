@@ -73,10 +73,10 @@ function fakeBridge({ answer, hold = false } = {}) {
 
 const flush = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
 
-function makeSync({ storage = fakeStorage(onSetting()), bridge = fakeBridge(), clock = fakeClock(), timers = fakeTimers(), zip, data, timeoutMs } = {}) {
+function makeSync({ storage = fakeStorage(onSetting()), bridge = fakeBridge(), clock = fakeClock(), timers = fakeTimers(), zip, data, timeoutMs, storeStatus = () => 'ok' } = {}) {
   const statuses = [];
   const sync = createDriveSync({
-    storage, fetch: bridge.fn, now: clock.now, setTimer: timers.set, clearTimer: timers.clear,
+    storage, fetch: bridge.fn, now: clock.now, setTimer: timers.set, clearTimer: timers.clear, storeStatus,
     data: data ?? (() => ({ quotes: [], books: [], source: { getFull: async () => ({ status: 'missing' }), getCover: async () => ({ status: 'missing' }) } })),
     zip, timeoutMs, onStatus: (t) => statuses.push(t),
   });
@@ -292,6 +292,34 @@ test('R83: on start, a stored lastChange newer than lastGoodSend sends; an older
   e.sync.wake();
   await flush();
   assert.equal(e.bridge.calls.length, 0);
+});
+
+test('R83 / R85: a store read as corrupt or newer sends nothing, writes no state, keeps the change pending', async () => {
+  for (const bad of ['corrupt', 'newer']) {
+    const kept = JSON.stringify({ lastChange: '2026-12-10T14:00:05.000+03:00', lastGoodSend: '2026-12-10T14:00:00.000+03:00', last: { kind: 'ok' } });
+    const s = fakeStorage(onSetting({ [SYNC_KEY]: kept }));
+    let status = bad;
+    let reads = 0;
+    const k = makeSync({ storage: s, storeStatus: () => status, data: () => { reads++; return { quotes: [], books: [], source: {} }; } });
+    k.sync.wake(); // a pending change at start
+    await flush();
+    assert.equal(k.bridge.calls.length, 0, bad);
+    assert.equal(reads, 0, `${bad}: the memory list is not read`);
+    assert.equal(s.m.get(SYNC_KEY), kept, `${bad}: no state written, lastChange kept`);
+    assert.equal(k.sync.status(), 'Drive: kayıt okunamadı, gönderilmedi');
+    assert.equal(k.statuses.at(-1), 'Drive: kayıt okunamadı, gönderilmedi');
+    // A later start with a good store still sends the pending change.
+    status = 'ok';
+    k.sync.wake();
+    await flush();
+    assert.equal(k.bridge.calls.length, 1, `${bad}: ok sends as before`);
+    assert.match(k.sync.status(), /^Drive: son gönderim /);
+  }
+  // A real store with an unreadable record reads as corrupt through the app's wiring.
+  const s = fakeStorage(onSetting({ 'kitap-alintilari.v1': '{bozuk' }));
+  const st = createStore(s);
+  assert.notEqual(st.snapshot().status, 'ok');
+  assert.match(read('app.js'), /createDriveSync\(\{[^\n]*storeStatus: \(\) => store\.snapshot\(\)\.status/);
 });
 
 test('R83: lastChange and lastGoodSend are kept as local ISO with offset under notal.drive.*', async () => {

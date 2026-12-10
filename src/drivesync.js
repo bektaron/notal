@@ -25,6 +25,7 @@ function mbText(bytes) {
   return (Math.ceil((bytes / MB) * 10) / 10).toFixed(1).replace('.', ',');
 }
 
+const UNREAD = 'Drive: kayıt okunamadı, gönderilmedi';
 const RETRY = (why) => `Drive: gönderilemedi (${why}), sonra denenecek`;
 
 // R85: the full list. setting: readSetting's result; st: the kept state; sending: a send is running.
@@ -60,9 +61,12 @@ function readState(storage) {
 
 // data(): { quotes, books, source } of the whole store (the same scope as Ayarlar's full export).
 // zip(args, when): buildZip by default. onStatus(text): called whenever the status line changes.
+// storeStatus(): the store's status (store.snapshot().status); a send happens only when it is 'ok', since a
+// 'corrupt' or 'newer' record leaves data() a memory list that may be empty or partial, and sending that
+// would replace the day's good file in Drive. Not given counts as not 'ok'.
 // timeoutMs: only for tests; the send uses R84's size formula otherwise.
 export function createDriveSync({
-  storage, fetch: fetchFn, data, zip = buildZip, now = () => new Date(),
+  storage, fetch: fetchFn, data, storeStatus, zip = buildZip, now = () => new Date(),
   setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = (t) => clearTimeout(t),
   onStatus = () => {}, delayMs = CHANGE_DELAY_MS, timeoutMs,
 } = {}) {
@@ -70,10 +74,15 @@ export function createDriveSync({
   let timer = null;
   let sendingAt = null; // ms of the running send's start, else null
   let again = false;
+  let unread = false; // the last send attempt found the store not 'ok' (shown only, never kept)
 
   const on = () => readSetting(storage).status === 'on';
   const keep = () => { try { storage.setItem(SYNC_KEY, JSON.stringify(st)); } catch { /* kept for this visit only */ } };
-  const status = () => syncText(readSetting(storage), st, sendingAt !== null);
+  const status = () => {
+    const setting = readSetting(storage);
+    if (setting.status === 'on' && sendingAt === null && unread) return UNREAD;
+    return syncText(setting, st, sendingAt !== null);
+  };
   const tell = () => onStatus(status());
   const dropTimer = () => { if (timer !== null) { clearTimer(timer); timer = null; } };
 
@@ -88,6 +97,11 @@ export function createDriveSync({
     const setting = readSetting(storage);
     if (setting.status !== 'on') return;
     dropTimer();
+    // Store not 'ok': no request, no state written, lastChange stays pending for a later good trigger.
+    let ss;
+    try { ss = typeof storeStatus === 'function' ? storeStatus() : undefined; } catch { ss = undefined; }
+    unread = ss !== 'ok';
+    if (unread) { again = false; return; }
     const start = now();
     sendingAt = start.getTime();
     tell();
