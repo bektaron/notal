@@ -13,7 +13,7 @@ import { readingChips, currentBook, doneBooks, groupByBook, groupByDate, groupBy
 import { createPicStore, idbBackend } from './src/picstore.js';
 import { buildZip, zipWanted, scopeBooks, readyText } from './src/zipexport.js';
 import { ISBN_MSG, isbnForSave, toIsbn13, lookupIsbn, createRequests, fillPlan, chipText, nextIsbn, metaOf, saveOpts, isbnLine, MARK_TITLE } from './src/isbn.js';
-import { readSetting, writeSetting, makeKey, statusText, probe, measure, measureText, MB } from './src/drive.js';
+import { DRIVE_MSG, readSetting, writeSetting, makeKey, statusText, probe, measure, measureText, MB } from './src/drive.js';
 
 const NOTICE_R14 = 'Kayıtlar yalnız bu telefonda. Safari 7 gün hiç açılmazsa silebilir; dışa aktarıp yedekle.';
 const HINT_R18 = "Kameradan metin: klavyedeki simgeye bas. Simge yoksa Notlar'da tara, buraya yapıştır.";
@@ -569,17 +569,18 @@ function driveSection(said = '') {
   if (st.status === 'off' && !st.key) {
     // R81: a fresh phone keeps its key from the first look, so it stays the same while he sets up the bridge.
     const k = makeKey();
-    st = writeSetting(storage, { url: '', key: k }).ok ? readSetting(storage) : { ...st, key: k };
+    if (k !== null) st = writeSetting(storage, { url: '', key: k }).ok ? readSetting(storage) : { ...st, key: k };
   }
   const plain = { 'data-tap': '', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' };
   const url = h('input', { class: 'f', type: 'url', inputmode: 'url', placeholder: '…/macros/s/…/exec', 'aria-label': 'Köprü adresi', ...plain });
   url.value = st.url;
   const key = h('input', { class: 'f grow', type: 'text', 'aria-label': 'Anahtar', ...plain });
-  key.value = st.key || makeKey(); // lost or unreadable setting: a new key is offered, stored only by Kaydet
+  key.value = st.key || makeKey() || ''; // lost or unreadable setting: a new key is offered, stored only by Kaydet
   const line = h('div', { class: 'msg' });
   const say = (t) => { line.textContent = t; line.hidden = !t; };
   say(statusText(st));
-  const note = h('div', { class: 'hint' }, said);
+  // No secure random source (§8 queued): the line says so and no key is offered.
+  const note = h('div', { class: 'hint' }, key.value ? said : DRIVE_MSG.noRandom);
   let busy = false;
   const copy = async () => {
     try { await navigator.clipboard.writeText(key.value); note.textContent = 'Anahtar kopyalandı'; } catch { key.focus(); key.select(); note.textContent = 'Kopyalanamadı; anahtar seçili, elle kopyala'; }
@@ -612,7 +613,7 @@ function driveSection(said = '') {
       field('Köprü adresi', url),
       field('Anahtar', h('div', { class: 'row2' }, key, tap({ class: 'chip', onclick: copy }, 'Kopyala'))),
       h('div', { class: 'row2' },
-        tap({ class: 'chip grow', onclick: () => { key.value = makeKey(); note.textContent = "Yeni anahtar: Kaydet'e bas, köprüdeki NOTAL_KEY'i de değiştir"; } }, 'Yeni anahtar'),
+        tap({ class: 'chip grow', onclick: () => { const k = makeKey(); if (k === null) { note.textContent = DRIVE_MSG.noRandom; return; } key.value = k; note.textContent = "Yeni anahtar: Kaydet'e bas, köprüdeki NOTAL_KEY'i de değiştir"; } }, 'Yeni anahtar'),
         tap({ class: 'chip grow', onclick: save }, 'Kaydet'),
         tap({ class: 'chip grow', onclick: dene }, 'Dene')),
       line, note)),

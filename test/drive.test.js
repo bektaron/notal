@@ -57,6 +57,26 @@ test('R82: the key comes from the injected random source, without modulo bias (b
   assert.ok(fed >= 3);
 });
 
+test('R82 / §8 queued: no secure random source gives null, never a weaker key', () => {
+  assert.equal(makeKey(() => null), null);
+  assert.equal(makeKey(() => undefined), null);
+  const desc = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  try {
+    Object.defineProperty(globalThis, 'crypto', { value: undefined, configurable: true, writable: true });
+    assert.equal(makeKey(), null);
+    Object.defineProperty(globalThis, 'crypto', { value: {}, configurable: true, writable: true });
+    assert.equal(makeKey(), null);
+  } finally {
+    Object.defineProperty(globalThis, 'crypto', desc);
+  }
+  assert.match(makeKey(), /^[A-Za-z0-9]{24}$/);
+  assert.equal(DRIVE_MSG.noRandom, 'Bu tarayıcı güvenli anahtar üretemiyor; anahtar yapılamadı');
+  // The app shows that line and offers no key of its own.
+  const d = read('app.js');
+  assert.ok(d.includes('DRIVE_MSG.noRandom'));
+  assert.ok(!/Math\.random/.test(d) && !/Math\.random/.test(read('src/drive.js')));
+});
+
 test('R82: validKey rejects other lengths and characters', () => {
   for (const k of ['', KEY_OK.slice(1), KEY_OK + 'a', KEY_OK.slice(1) + '-', KEY_OK.slice(1) + 'ş', 42, null]) assert.equal(validKey(k), false, String(k));
 });

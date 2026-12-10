@@ -27,20 +27,26 @@ export const DRIVE_MSG = {
   unreadable: 'Köprü yanıtı okunamadı',
   notBridge: 'Bu adres NotAl köprüsü değil',
   keyRefused: 'Anahtar reddedildi',
+  noRandom: 'Bu tarayıcı güvenli anahtar üretemiyor; anahtar yapılamadı',
 };
 
-// R82: crypto.getRandomValues as the default source; rand(n) returns n random bytes.
+// R82: crypto.getRandomValues as the default source; rand(n) returns n random bytes, or null when the
+// browser has no secure source (crypto exists only on https and localhost).
 export function webRandom(n) {
-  return globalThis.crypto.getRandomValues(new Uint8Array(n));
+  const c = globalThis.crypto;
+  if (!c || typeof c.getRandomValues !== 'function') return null;
+  return c.getRandomValues(new Uint8Array(n));
 }
 
 // R82: `len` characters of KEY_CHARS. A byte of 248 or more is dropped (248 = 4 × 62), so every character is
-// equally likely.
+// equally likely. No secure source gives null (DRIVE_MSG.noRandom); there is no weaker fallback.
 export function makeKey(rand = webRandom, len = KEY_LEN) {
   const limit = 256 - (256 % KEY_CHARS.length);
   let out = '';
   while (out.length < len) {
-    for (const b of rand(len - out.length)) {
+    const bytes = rand(len - out.length);
+    if (!bytes) return null;
+    for (const b of bytes) {
       if (b < limit && out.length < len) out += KEY_CHARS[b % KEY_CHARS.length];
     }
   }
