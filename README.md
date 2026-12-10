@@ -16,3 +16,5 @@ Book-quote app (job A-local): local logic and a PWA; network only on Bul: openli
 ## Layout
 
 `src/` pure logic (ids, format, search, tags, books, export, suggest) · `scripts/` serve and privacy scan · `scripts/hooks/` git hooks · `test/` Node tests with invented data.
+
+`pc/notal-drive.mjs <driveFolder> [--copy]`, run from the vault root: copies the newest stable `notal-oto-*.zip` from the Drive folder into `inbox/`, never moving or deleting there (`docs/design-drive.md` R88).
