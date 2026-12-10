@@ -66,7 +66,10 @@ Kurulumu PC'de yapmak en kolayıdır. Yaklaşık 10 dakika sürer. Aşağıdaki 
 - **Bu adres NotAl köprüsü değil** ya da **Köprü yanıtı okunamadı**: adres `/exec` ile mi bitiyor, adım 7'de
   "Erişimi olan" **Herkes** mi? Değilse **Dağıt → Dağıtımları yönet**'ten düzelt.
 - **Adres geçersiz**: yapıştırılan metin yukarıdaki biçimde değil; adresi yeniden kopyala.
-- **Bağlantı kurulamadı**: internet yok, ya da ana ekran uygulaması köprünün yanıtını okuyamıyor. İnternet
+- **Bağlantı kurulamadı**, adres bilgisayarın tarayıcısında açılınca "Komut dosyası işlevi bulunamadı: doGet"
+  yazıyorsa: yayındaki sürümde kod yok. Kodu yapıştırıp kaydet (Ctrl+S), sonra **Dağıt → Dağıtımları yönet**
+  → kalem → Sürüm: **Yeni sürüm** → **Dağıt**. Adres değişmez.
+- **Bağlantı kurulamadı**, başka durumlarda: internet yok, ya da ana ekran uygulaması köprünün yanıtını okuyamıyor. İnternet
   varken de sürüyorsa bunu bana yaz; bu, tasarımdaki A1 sorusunun cevabıdır.
 - **Zaman aşımı**: bağlantı yavaş; Wi-Fi'de yeniden dene.
 - **Köprü reddetti (klasor)**: `NotAl` klasörü silinmiş ya da çöp kutusunda; köprü ona yazmaz. Adım 6'daki
