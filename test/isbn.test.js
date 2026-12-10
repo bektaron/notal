@@ -1,4 +1,4 @@
-// Slice 1 of docs/design-isbn.md: R60-R67 (phone lookup, the form field, storing, carrying, shell 9).
+// Slice 1 of docs/design-isbn.md: R60-R67 (phone lookup, the form field, storing, carrying, shell 9; item 2: 10).
 // No test reaches the network: every lookup gets a fake fetch.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -260,12 +260,15 @@ test('R60-R64 in the app: field, Bul, the R63 sync on every key change, the ISBN
   assert.ok(yeni.includes('setBook(p.title, p.author, true)'), 'R62 fill');
   assert.ok(yeni.includes('lookups.live(id)'), 'R61 counter');
   assert.ok(yeni.includes("f.isbnSrc = 'own'"), 'R63 v3 source');
-  assert.ok(yeni.includes('nextIsbn(f.isbn, f.isbnSrc, bookEntry(k), { editing: !!S.editId, ownBook: k === f.editKey })'), 'R63 v4');
+  // item 2 R82 v2: the entry is read once, for nextIsbn and the meta snapshot
+  assert.ok(yeni.includes('const e = bookEntry(k);') && yeni.includes('nextIsbn(f.isbn, f.isbnSrc, e, { editing: !!S.editId, ownBook: k === f.editKey })'), 'R63 v4');
   assert.ok(app.includes('picsTouched: false }, bookKey(q))'), 'edit() passes the quote\'s own key');
   assert.ok(app.includes('withIsbn({ quote: q.quote'), 'edit()');
   assert.ok(/const blank = \(\) => \{[^]*?withIsbn\(/.test(app), 'blank()');
   const save = app.slice(app.indexOf('function save('), app.indexOf('function card('));
-  assert.ok(save.includes('store.update(S.editId, res.fields, { isbn })') && save.includes('store.add(res.fields, { isbn })'));
+  // item 2 R82 v2: the ISBN goes with its meta in one opts object (saveOpts)
+  assert.ok(save.includes('const opts = saveOpts(isbn, f.isbn, f.found, f.isbnMeta);'));
+  assert.ok(save.includes('store.update(S.editId, res.fields, opts)') && save.includes('store.add(res.fields, opts)'));
   assert.ok(save.includes('ISBN_MSG.invalid') && save.includes('isbnForSave(f.isbn, f.isbnSrc)'));
   // R61: the app calls fetch only through lookupIsbn.
   assert.equal((app.match(/fetch\(/g) ?? []).length, 1);
@@ -405,11 +408,12 @@ test('R66: notal.json carries isbn on the book entry', () => {
 });
 
 // ---------- R67 ----------
-test('R67: shell 9 in shell.json, sw.js and app.js; src/isbn.js listed; README names the one network use', () => {
+// Item 2 (design-isbn.md §9a) raised the shell from 9 to 10.
+test('R67 / item 2: shell 10 in shell.json, sw.js and app.js; src/isbn.js listed; README names the one network use', () => {
   const shell = JSON.parse(read('shell.json'));
-  assert.equal(shell.version, 9);
-  assert.match(read('sw.js'), /const VERSION = 9;/);
-  assert.match(read('app.js'), /const SHELL_VERSION = 9;/);
+  assert.equal(shell.version, 10);
+  assert.match(read('sw.js'), /const VERSION = 10;/);
+  assert.match(read('app.js'), /const SHELL_VERSION = 10;/);
   assert.ok(shell.files.includes('./src/isbn.js'));
   assert.ok(read('README.md').includes('only on Bul: openlibrary.org, ISBN only'));
 });

@@ -56,6 +56,27 @@ export function parseEdition(data) {
   return { title, authorKey: AUTHOR_KEY.test(k) ? k : '' };
 }
 
+// ISBN item 2, R83 v2: the one normaliser of the phone's publisher (lookup and import). Control characters
+// and whitespace runs become one space; bidi controls U+202A–202E and U+2066–2069 and lone surrogates are
+// removed; trimmed; at most 100 code points. A value that is not a string gives ''.
+export const PUBLISHER_MAX = 100;
+export function cleanPublisher(v) {
+  if (typeof v !== 'string') return '';
+  const s = v
+    .replace(/[‪-‮⁦-⁩]/g, '')
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '')
+    .replace(/[\u0000-\u001F\u007F-\u009F\s]+/g, ' ')
+    .trim();
+  return [...s].slice(0, PUBLISHER_MAX).join('').trimEnd();
+}
+
+// ISBN item 2, R83 v2 (F5): the edition's first publisher, normalised; '' when there is none.
+// parseEdition stays as it is.
+export function parsePublisher(data) {
+  const p = data !== null && typeof data === 'object' && Array.isArray(data.publishers) ? data.publishers[0] : '';
+  return cleanPublisher(p);
+}
+
 export function parseAuthor(data) {
   return data !== null && typeof data === 'object' && typeof data.name === 'string' ? data.name.trim() : '';
 }
@@ -89,7 +110,8 @@ export async function lookupIsbn(isbn, { fetch: fetchFn, timeout = TIMEOUT_MS } 
     if (au.status === 'ok') author = parseAuthor(au.data);
   }
   if (!title && !author) return { status: 'notfound', title: '', author: '' }; // review: nothing to fill
-  return { status: 'found', title, author };
+  const publisher = parsePublisher(ed.data); // item 2 R83 v2: added only when non-empty
+  return publisher ? { status: 'found', title, author, publisher } : { status: 'found', title, author };
 }
 
 // R64 (review): what Kaydet / Güncelle passes as opts.isbn, by the field's R63 source. 'own' → the field
@@ -133,4 +155,45 @@ export function nextIsbn(current, src, entry, { editing = false, ownBook = false
 
 export function chipText(found) {
   return `Kullan: ${found.title}${found.author ? ' — ' + found.author : ''}`;
+}
+
+// ISBN item 2, R82 v2: the meta of a book entry, as the form snapshots it (f.isbnMeta) when the field takes
+// a value from that entry: { isbn, isbnFrom, yayinevi }; isbn is the value taken (case (b) compares it).
+// null for an entry without isbn.
+export function metaOf(entry) {
+  if (!entry || !entry.isbn) return null;
+  const ol = entry.isbnFrom === 'ol';
+  return { isbn: entry.isbn, isbnFrom: ol ? 'ol' : '', yayinevi: ol ? cleanPublisher(entry.yayinevi) : '' };
+}
+
+// ISBN item 2, R82 v2: what Kaydet / Güncelle passes to the store, { isbn, from, yayinevi }.
+// isbn: isbnForSave's answer (undefined = not written, '' = removed, else 13 digits; null is handled before).
+// field: the field's value; found: f.found ({ isbn, publisher }) or null; snap: f.isbnMeta (metaOf) or null.
+// (a) the ISBN equals the found one → from 'ol' and its publisher; (b) else it equals the ISBN the field took
+// from an entry → that entry's meta; (c) else no meta (from '' removes it); (d) removed → the store removes
+// all three. Nothing written: only in case (a) the meta alone goes to the current key's entry.
+export function saveOpts(isbn, field, found, snap) {
+  if (isbn === '') return { isbn: '' };
+  const v = isbn === undefined ? toIsbn13(field) : isbn;
+  if (v && found && found.isbn === v) {
+    return found.publisher ? { isbn, from: 'ol', yayinevi: found.publisher } : { isbn, from: 'ol' };
+  }
+  if (isbn === undefined) return { isbn: undefined };
+  if (snap && snap.isbn === v) {
+    if (snap.isbnFrom !== 'ol') return { isbn, from: '' };
+    return snap.yayinevi ? { isbn, from: 'ol', yayinevi: snap.yayinevi } : { isbn, from: 'ol' };
+  }
+  return { isbn, from: '' };
+}
+
+// ISBN item 2, R81 v2: the card line of a book entry, or null for a book without isbn.
+// text: `ISBN <13>`, then ` · <yayinevi>` only with isbnFrom 'ol'; mark: true when ` · Open Library ✓`
+// follows (the ✓ carries MARK_TITLE).
+export const MARK_TITLE = "Open Library'de bulundu";
+export const MARK_TEXT = 'Open Library ✓';
+export function isbnLine(entry) {
+  if (!entry || typeof entry.isbn !== 'string' || !/^\d{13}$/.test(entry.isbn)) return null;
+  const ol = entry.isbnFrom === 'ol';
+  const pub = ol ? cleanPublisher(entry.yayinevi) : '';
+  return { text: `ISBN ${entry.isbn}` + (pub ? ` · ${pub}` : ''), mark: ol };
 }

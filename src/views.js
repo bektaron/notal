@@ -22,6 +22,7 @@ const newestFirst = (a, b) => {
 };
 
 // A4: per book key, the title and author of its most recently saved quote, its count and its newest save.
+// ISBN item 2: with the entry's isbn, isbnFrom and yayinevi when present.
 export function bookInfo(quotes, books) {
   const status = new Map((books ?? []).map((b) => [b.key, b]));
   const info = new Map();
@@ -31,6 +32,8 @@ export function bookInfo(quotes, books) {
       const b = status.get(k);
       info.set(k, { key: k, title: q.title, author: q.author ?? '', count: 0, last: savedAt(q),
         status: b ? b.status : 'reading', opened: b ? b.opened : '', closed: b ? b.closed : '' });
+      // ISBN item 2, R80 v2: the card line's three fields, copied only when present
+      for (const f of ['isbn', 'isbnFrom', 'yayinevi']) if (b && b[f] !== undefined) info.get(k)[f] = b[f];
     }
     info.get(k).count++;
   }

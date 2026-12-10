@@ -1,5 +1,6 @@
 // R20 book identity and the R8 / 13.4 ordering.
 import { key } from './search.js';
+import { cleanPublisher } from './isbn.js';
 
 // The alphabet of R8, in its order.
 const ALPHA = 'a b c ç d e f g ğ h ı i j k l m n o ö p q r s ş t u ü v w x y z'.split(' ');
@@ -29,10 +30,20 @@ export function bookKey(q) {
   return key(s(q.title)) + '\u0000' + key(s(q.author));
 }
 
+// ISBN item 2, R83 v2: onto `e` (an entry that has a valid isbn), `isbnFrom` only as 'ol' and `yayinevi`
+// (normalised, non-empty) only with isbnFrom 'ol', both from `src`. Keys are written only when present.
+export function carryMeta(e, src) {
+  if (!src || src.isbnFrom !== 'ol') return e;
+  e.isbnFrom = 'ol';
+  const y = cleanPublisher(src.yayinevi);
+  if (y) e.yayinevi = y;
+  return e;
+}
+
 // R26 / A4 / A8: the book entries that match `quotes`. Entries keep their order and the first entry of a key
 // wins; an entry whose book has no quote is dropped; a book without an entry is added as reading, opened on the
 // earliest real date of its quotes ("" if none). Pure: inputs are not changed. ISBN R65: an entry keeps a
-// 13-digit string `isbn`; the key is written only when present.
+// 13-digit string `isbn`; the key is written only when present. Item 2 R83 v2: with it, its meta (carryMeta).
 export function reconcileBooks(quotes, books, isRealDate) {
   const earliest = new Map();
   for (const q of quotes) {
@@ -47,7 +58,10 @@ export function reconcileBooks(quotes, books, isRealDate) {
     if (seen.has(b.key) || !earliest.has(b.key)) continue;
     seen.add(b.key);
     const e = { key: b.key, status: b.status, opened: b.opened || earliest.get(b.key), closed: b.closed };
-    if (typeof b.isbn === 'string' && /^\d{13}$/.test(b.isbn)) e.isbn = b.isbn; // ISBN R65: only when present
+    if (typeof b.isbn === 'string' && /^\d{13}$/.test(b.isbn)) {
+      e.isbn = b.isbn; // ISBN R65: only when present
+      carryMeta(e, b); // item 2 R83 v2
+    }
     out.push(e);
   }
   for (const [k, d] of earliest) {

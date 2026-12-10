@@ -4,8 +4,8 @@
 // Every write first re-reads the store and applies its change to what it read (two tabs).
 import { parseStore, makeQuote, serializeStore, isRealDate, validElement, isPicList } from './format.js';
 import { makeId } from './ids.js';
-import { bookKey, reconcileBooks } from './books.js';
-import { isbnFromField, toIsbn13 } from './isbn.js';
+import { bookKey, reconcileBooks, carryMeta } from './books.js';
+import { isbnFromField, toIsbn13, cleanPublisher } from './isbn.js';
 
 export const STORE_KEY = 'kitap-alintilari.v1';
 export const BACKUP_KEY = 'kitap-alintilari.v1.yedek-surum1';
@@ -53,30 +53,58 @@ function givenIsbn(opts) {
   if (!opts || opts.isbn === undefined) return undefined;
   return isbnFromField(opts.isbn);
 }
-function setIsbn(b, isbn) {
-  if (isbn === undefined) return;
-  if (isbn) b.isbn = isbn;
-  else delete b.isbn;
+// Item 2 R82 v2: the meta beside the ISBN. undefined = not given (no change); else { from: 'ol' | '',
+// yayinevi } where from '' removes isbnFrom and yayinevi. Removing the ISBN (case (d)) removes the meta too.
+function givenMeta(opts, isbn) {
+  if (isbn === '') return { from: '', yayinevi: '' };
+  if (!opts || opts.from === undefined) return undefined;
+  const from = opts.from === 'ol' ? 'ol' : '';
+  return { from, yayinevi: from ? cleanPublisher(opts.yayinevi) : '' };
 }
-// ISBN R64: the ISBN of `isbn` differs from the entry of key `k` (an entry that is not there has none).
-function isbnChanged(books, k, isbn) {
-  if (isbn === undefined) return false;
-  const b = books.find((x) => x.key === k);
-  return ((b && b.isbn) || '') !== isbn;
+// ISBN R64 / item 2 R82 v2: sets the three on entry b. A new ISBN without given meta drops the old meta (it
+// belonged to the other ISBN). Meta is set only on an entry that has an isbn (R83: only together with it).
+function setIsbn(b, isbn, meta) {
+  if (isbn !== undefined) {
+    if (isbn) {
+      if (b.isbn !== isbn && meta === undefined) { delete b.isbnFrom; delete b.yayinevi; }
+      b.isbn = isbn;
+    } else {
+      delete b.isbn; delete b.isbnFrom; delete b.yayinevi;
+    }
+  }
+  if (meta === undefined || !b.isbn) return;
+  if (meta.from === 'ol') {
+    b.isbnFrom = 'ol';
+    if (meta.yayinevi) b.yayinevi = meta.yayinevi;
+    else delete b.yayinevi;
+  } else {
+    delete b.isbnFrom; delete b.yayinevi;
+  }
+}
+// ISBN R64 / item 2 R82 v2: setting `isbn` and `meta` would change the entry of key `k` (isbn, isbnFrom or
+// yayinevi; an entry that is not there has none).
+const ISBN_KEYS = ['isbn', 'isbnFrom', 'yayinevi'];
+function isbnChanged(books, k, isbn, meta) {
+  if (isbn === undefined && meta === undefined) return false;
+  const b = books.find((x) => x.key === k) ?? {};
+  const c = {};
+  for (const f of ISBN_KEYS) if (b[f] !== undefined) c[f] = b[f];
+  setIsbn(c, isbn, meta);
+  return ISBN_KEYS.some((f) => (b[f] ?? '') !== (c[f] ?? ''));
 }
 
 // R27: a new book starts reading; a done book is reopened. Returns true when it reopened.
-// ISBN R64: `isbn` (see givenIsbn) is set on a new and on an existing entry.
-function touchBook(books, q, isbn) {
+// ISBN R64: `isbn` (see givenIsbn) is set on a new and on an existing entry; item 2: with `meta` (givenMeta).
+function touchBook(books, q, isbn, meta) {
   const k = bookKey(q);
   const b = books.find((x) => x.key === k);
   if (!b) {
     const e = { key: k, status: 'reading', opened: isRealDate(q.date) ? q.date : '', closed: '' };
-    setIsbn(e, isbn);
+    setIsbn(e, isbn, meta);
     books.push(e);
     return false;
   }
-  setIsbn(b, isbn);
+  setIsbn(b, isbn, meta);
   if (b.status === 'done') {
     b.status = 'reading';
     b.closed = '';
@@ -139,14 +167,16 @@ export function createStore(storage, { clock = () => new Date(), random } = {}) 
   }
 
   // ISBN R64: opts.isbn ('' removes, else an ISBN) goes to the entry of the quote's book; invalid writes nothing.
+  // Item 2 R82 v2: opts.from ('ol' | '') and opts.yayinevi go with it (givenMeta).
   function add(fields, opts) {
     const isbn = givenIsbn(opts);
     if (isbn === null) return { ok: false, persisted: false, reason: 'isbn' };
+    const meta = givenMeta(opts, isbn);
     return commit((s) => {
       const id = makeId({ clock, random }, idsOf(s.list));
       const quote = makeQuote(fields, id, '');
       s.list.push(quote);
-      return { quote, reopened: touchBook(s.books, quote, isbn) };
+      return { quote, reopened: touchBook(s.books, quote, isbn, meta) };
     });
   }
 
@@ -157,10 +187,11 @@ export function createStore(storage, { clock = () => new Date(), random } = {}) 
   function update(id, fields, opts) {
     const isbn = givenIsbn(opts);
     if (isbn === null) return { ok: false, persisted: false, reason: 'isbn' };
+    const meta = givenMeta(opts, isbn);
     const r = read();
     if (r.access && r.p.status === 'ok') {
       const cur = r.p.quotes.find((q) => q.id === id);
-      if (cur && sameFields(cur, fields) && !isbnChanged(fit(r.p.quotes, r.p.books ?? []), bookKey(cur), isbn)) {
+      if (cur && sameFields(cur, fields) && !isbnChanged(fit(r.p.quotes, r.p.books ?? []), bookKey(cur), isbn, meta)) {
         return { ok: true, persisted: true, unchanged: true, quote: cur };
       }
     }
@@ -169,18 +200,19 @@ export function createStore(storage, { clock = () => new Date(), random } = {}) 
       if (i === -1) {
         const quote = makeQuote(fields, id, '');
         s.list.push(quote);
-        return { quote, recreated: true, reopened: touchBook(s.books, quote, isbn) };
+        return { quote, recreated: true, reopened: touchBook(s.books, quote, isbn, meta) };
       }
       if (sameFields(s.list[i], fields)) {
-        if (!isbnChanged(s.books, bookKey(s.list[i]), isbn)) return { quote: s.list[i], unchanged: true };
-        // review: an ISBN-only change sets the entry's isbn and never reopens a done book.
+        if (!isbnChanged(s.books, bookKey(s.list[i]), isbn, meta)) return { quote: s.list[i], unchanged: true };
+        // review: an ISBN-only change sets the entry's isbn and never reopens a done book; item 2: so does a
+        // change of only the meta.
         const b = s.books.find((x) => x.key === bookKey(s.list[i]));
-        if (b) setIsbn(b, isbn);
+        if (b) setIsbn(b, isbn, meta);
         return { quote: s.list[i], reopened: false };
       }
       const quote = makeQuote(fields, id, isoNow(clock), s.list[i]);
       s.list[i] = quote;
-      return { quote, reopened: touchBook(s.books, quote, isbn) };
+      return { quote, reopened: touchBook(s.books, quote, isbn, meta) };
     });
   }
 
@@ -242,7 +274,7 @@ export function createStore(storage, { clock = () => new Date(), random } = {}) 
         if (fb) {
           const e = { key: k, status: fb.status, opened: str2(fb.opened), closed: fb.status === 'done' ? str2(fb.closed) : '' };
           const isbn = toIsbn13(str2(fb.isbn)); // ISBN R65: a new entry takes a valid isbn
-          if (isbn) e.isbn = isbn;
+          if (isbn) carryMeta(Object.assign(e, { isbn }), fb); // item 2 R83 v2: the meta only with the isbn
           s.books.push(e);
         }
       }
@@ -250,7 +282,11 @@ export function createStore(storage, { clock = () => new Date(), random } = {}) 
       for (const b of s.books) {
         const fb = fileBooks.get(b.key);
         const isbn = fb ? toIsbn13(str2(fb.isbn)) : null;
-        if (isbn && !(typeof b.isbn === 'string' && b.isbn)) b.isbn = isbn;
+        if (isbn && !(typeof b.isbn === 'string' && b.isbn)) {
+          b.isbn = isbn;
+          delete b.isbnFrom; delete b.yayinevi;
+          carryMeta(b, fb); // item 2 R83 v2: filled only when the isbn is filled; an existing isbn keeps its own
+        }
       }
       s.books = fit(s.list, s.books);
       const done = new Set(s.books.filter((b) => b.status === 'done').map((b) => b.key));

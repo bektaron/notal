@@ -96,3 +96,45 @@ Measured 2026-12-10 (`design-pc-import.md` §10b) and read in code:
 - **Slice 1 on the phone** (2026-12-10): his word *"Telefonda denedim, çalışıyor; PC parçasına geç"*.
 - **Slice 2** (2026-12-10): writer opus, reviewer sonnet. Review: *pass with fixes*, no blocker; fixed: an empty key with an indented continuation is left untouched (kept); BKM text capped at 200 characters and stripped of control characters, BOM and surrogates. Re-check: pass. Tests 238 → 257. Live lookup from this machine (`askBkm`, no vault write): the four ISBNs all `found` with title, author, publisher matching D&R; an unknown valid ISBN `9786050000009` → `notfound`. Measured oddity: the placeholder ISBN `9780000000002` matches a real BKM record whose `isbn` field holds that value, so a fake ISBN can find a wrong book; a real ISBN cannot collide this way. Accepted.
 - **Slice 3, real run** (2026-12-10): his zip `notal-anlam-haritalari-2026-12-10.zip` (ISBN added on the phone). Dry run: properties-only, no request. Real run: one BKM request; the note gained exactly two lines, `isbn: "9786254104107"` and `yayinevi: "Pegasus Yayınları"`, nothing else changed; report line `Telefonda: Anlam Haritaları — Jordan B. Peterson · BKM: Anlam Haritaları: İnancın Mimarisi — Jordan B. Peterson`. Zip kept in `resources/notal/`.
+
+## 9. Item 2 — the ISBN on the book card (v1)
+
+> **Türkçe özet.** Kitap görünümündeki kitap başlığının altında ve Biten kitaplar kartında küçük, gri bir satır olur: `ISBN 9786254491849 · Alfa Yayıncılık · Open Library ✓`. Yayınevi ve ✓ yalnız ISBN "Bul" ile bulunup kullanıldıysa gelir; elle yazılan ISBN `ISBN 9786254104107 · elle girildi` görünür. BKM'nin bilgisi telefona gelemez (telefon BKM'yi okuyamaz, PC'den telefona yol yok); o bilgi Obsidian'da.
+
+Owner's words (FEL-11, 2026-12-10): *"Telefonda nerede göreceğim"* · *"Kitap kartında da ISBN görünsün ve ISBN nin okunduğuna dair, kitabevi, vs de olsun küçük bir şekilde"*.
+Lead's reading: "kitap kartı" = the book heading of the Kitap view (cover, title, `Bitti`) and the card of Biten kitaplar; "okunduğuna dair" = a mark that the ISBN was found by a lookup; "kitabevi" = the publisher, and the source of the data.
+Path: full (new behaviour, over one hour). Estimate: about 2 hours, 1 slice. Shell 10.
+Files read: `app.js` 484–566 (Kitap view, `biten`), `style.css` (`.meta`, `.grp`), `src/isbn.js` (`parseEdition`).
+
+**Not built:** BKM data on the phone (no CORS, `design-pc-import.md` §10b; no PC→phone path) · hyphenated ISBN display (needs the ISBN range table) · the ISBN in the Liste, Tarih, Etiket views · page count, year · the PC using the phone's publisher.
+
+**Data.** D10. The OL edition JSON has `publishers` (array of strings): measured `Alfa Yayinlari` for 9786254491849, `Alfa Yayincilik` for 9786051711706 (Turkish letters lost, as titles). D11. `.meta` = 13 px, muted colour; the Kitap heading is a flex row `.grp`.
+
+- **R80 Where.** A line in `.meta` style: in the Kitap view directly under the book heading (not inside the flex row), and in Biten kitaplar as a second meta line under `<n> not · <date>`. Nothing is drawn for a book without `isbn`.
+- **R81 Text.** `ISBN <13 digits>`, then ` · <yayinevi>` when the entry has one, then ` · Open Library ✓` when `isbnFrom` is `ol`, else ` · elle girildi`. Examples: `ISBN 9786254491849 · Alfa Yayinlari · Open Library ✓` · `ISBN 9786254104107 · elle girildi`.
+- **R82 What is stored.** The form remembers the last found lookup: `{isbn, publisher}` (publisher = `publishers[0]`, one line, trimmed, at most 100 characters; empty if none). On Kaydet/Güncelle, when an ISBN is written (R64) and it equals that lookup's ISBN, the entry gets `isbnFrom: 'ol'` and `yayinevi` (only if non-empty). When an ISBN is written that differs from it, or the ISBN is removed, `isbnFrom` and `yayinevi` are removed. When no ISBN is written (`isbnForSave` passes nothing), both stay. A lookup that found nothing is not remembered.
+- **R83 Carrying.** `reconcileBooks` and `importQuotes` carry `isbnFrom` (only the value `ol`) and `yayinevi` (string ≤ 100) only together with a valid `isbn`; the keys are written only when present. `importQuotes` fills them only when it fills the `isbn` (an existing ISBN keeps its own source).
+- **R84 Export and PC.** `notal.json` carries them (follows R83). The PC importer ignores both; BKM stays the vault's source of `yayinevi`.
+- **R85 Existing book.** Anlam Haritaları shows `ISBN 9786254104107 · elle girildi` (Open Library does not have it). A later `Bul` that finds the book, followed by Güncelle, sets the mark.
+
+**Objections.** 1. *"Kitabevi"* cannot be BKM on the phone: the phone cannot read BKM, and nothing travels from the PC to the phone. The phone shows Open Library's publisher, so for half the books there is none, and its letters may be wrong (`Alfa Yayinlari`). Alternative: a hand-typed Yayınevi field — not proposed, it adds a field to every quote screen. 2. The line costs one row of height per book in the Kitap view. Accepted as he asked for it small.
+
+**Test.** Unit: R81 text for found / hand / no publisher; R82 save cases (found then saved, found then retyped, removed, entry-sourced untouched); R83 carry and drop; `importQuotes` fill-only. Phone: he looks at the Kitap view and Biten kitaplar, then taps Bul on 9786254491849 for a test book.
+
+### 9a. Item 2 amendments after design audit 2 (v2; these override R80–R85 where they differ)
+
+Audit 2 (2026-12-10, sonnet, independent, read-only): *pass with changes*, F1–F9, all taken in.
+
+- **R81 v2 (F8).** Without `isbnFrom` the line is only `ISBN <13>` (no "elle girildi": the app does not know the origin of older entries). With `isbnFrom: 'ol'`: `ISBN <13> · <yayinevi> · Open Library ✓` (publisher part only when present); the `✓` carries `title="Open Library'de bulundu"`. Anlam Haritaları therefore shows `ISBN 9786254104107`.
+- **R82 v2 (F1, F2, F3).** The lookup is remembered on the form object only: `f.found = {isbn (13 digits), publisher}`, set in `find()` after the liveness check and only on `status === 'found'`; `blank()` and `edit()` clear it. Snapshot on the form when `withIsbn`/`nextIsbn` give the field a value from an entry: `f.isbnMeta = {isbnFrom, yayinevi}` of that entry. At save the app computes the meta and passes it explicitly: `opts = {isbn, from, yayinevi}`:
+  - (a) written ISBN (13-digit form) equals `f.found.isbn` → `from: 'ol'`, `yayinevi: f.found.publisher` (if non-empty);
+  - (b) else it equals the ISBN the field took from an entry (sources `entry` or `quote`) → that snapshot's meta (carried on rename);
+  - (c) else (a different ISBN) → no meta (keys removed);
+  - (d) the field removes the ISBN → ISBN and meta removed;
+  - nothing written (`isbnForSave` passes nothing) → in case (a) the meta alone is still written for the current key's entry (so `Bul` + Güncelle on an unchanged ISBN sets the mark); otherwise nothing changes.
+  The store compares and sets all three (`isbnChanged`, `setIsbn`, both call sites in `update` and the `touchBook` calls in `add`, `update`, recreate): a change of only the meta is a write with `reopened: false`.
+- **R83 v2 (F6, F7).** `reconcileBooks` and both `importQuotes` spots carry `isbnFrom` only as `'ol'` and only with a valid `isbn`; `yayinevi` only with `isbnFrom === 'ol'`. Keys written only when present. One normaliser for the phone publisher (lookup and import): control characters and whitespace runs → one space, bidi controls U+202A–202E and U+2066–2069 removed, lone surrogates removed, trimmed, truncated to 100 code points. `parseEdition` stays as it is; a separate `parsePublisher` reads `publishers[0]`, and `lookupIsbn` adds `publisher` to its answer only when non-empty, so the existing exact tests stay green (F5).
+- **R80 v2 (F4, F9).** Kitap view: app.js finds the entry by `s.books.find(b => b.key === g.key)`; the line is a sibling right after the `.grp` row. Biten kitaplar: `bookInfo` in `src/views.js` copies `isbn`, `isbnFrom`, `yayinevi`; the line is a second `.meta` inside `.grow`. CSS `.isbnline{margin:-2px 0 6px;overflow-wrap:anywhere}`. Text only through `h()` (text nodes).
+- **Objection 3 (F3).** The mark follows the ISBN, not the title: after a `Bul` fill he can change the title, and the mark and publisher go to that book. Same accepted risk as R63.
+- **Tests added (F1, F5, F7).** First: `reconcileBooks` keeps the meta (a missing carry would erase it on the next write); a meta-only Güncelle writes and keeps `done`; entries without meta stay four-plus-isbn keys (books-v2 deepEqual green); shell 10 in all places and the shell-9 assertions in `test/isbn.test.js` updated; PC: a zip with `isbnFrom`/`yayinevi` imports unchanged.
+- **Item 2 code** (2026-12-10): writer opus, reviewer sonnet. Review: *pass*, no blocker; tests 257 → 276, all pass; shell 10. Low notes left open, recorded here: a meta-only write does not re-check that the entry's ISBN equals the found one (reachable only through a stale form after an import in another tab); `cleanPublisher` keeps U+200B–U+200F and U+FEFF (cosmetic, text nodes only).

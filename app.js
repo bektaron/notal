@@ -11,12 +11,12 @@ import { bookKey, openQuotes } from './src/books.js';
 import { readingChips, currentBook, doneBooks, groupByBook, groupByDate, groupByTag, flatten } from './src/views.js';
 import { createPicStore, idbBackend } from './src/picstore.js';
 import { buildZip, zipWanted, scopeBooks, readyText } from './src/zipexport.js';
-import { ISBN_MSG, isbnForSave, toIsbn13, lookupIsbn, createRequests, fillPlan, chipText, nextIsbn } from './src/isbn.js';
+import { ISBN_MSG, isbnForSave, toIsbn13, lookupIsbn, createRequests, fillPlan, chipText, nextIsbn, metaOf, saveOpts, isbnLine, MARK_TITLE } from './src/isbn.js';
 
 const NOTICE_R14 = 'Kayıtlar yalnız bu telefonda. Safari 7 gün hiç açılmazsa silebilir; dışa aktarıp yedekle.';
 const HINT_R18 = "Kameradan metin: klavyedeki simgeye bas. Simge yoksa Notlar'da tara, buraya yapıştır.";
 // B8: the shell version of this code; a test keeps it equal to shell.json.
-const SHELL_VERSION = 9;
+const SHELL_VERSION = 10;
 const MONTHS = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
 
 let storage;
@@ -51,11 +51,16 @@ function bookEntry(k) {
 // ISBN R63: a new form takes its book's ISBN ('' when the entry has none); isbnKey is the key it was set for,
 // isbnSrc where the value came from ('entry', 'own', or 'quote' for the edited quote's own book, R63 v4).
 // editKey: the edited quote's book key (edit() only).
+// Item 2 R82 v2: f.found (the last found lookup) starts empty; f.isbnMeta is the meta snapshot of the entry
+// the field took its value from (metaOf), else null.
 function withIsbn(f, editKey) {
   f.isbnKey = bookKey(f);
   f.editKey = editKey;
-  const n = nextIsbn('', 'entry', bookEntry(f.isbnKey), { editing: !!editKey, ownBook: true });
+  const e = bookEntry(f.isbnKey);
+  const n = nextIsbn('', 'entry', e, { editing: !!editKey, ownBook: true });
   f.isbn = n.isbn; f.isbnSrc = n.src;
+  f.found = null;
+  f.isbnMeta = n.isbn ? metaOf(e) : null;
   return f;
 }
 // R28: a new form starts with the book of the most recently saved quote while that book is reading.
@@ -323,8 +328,12 @@ function yeni(body, dock) {
     const k = bookKey(f);
     if (k === f.isbnKey) return;
     f.isbnKey = k;
-    const n = nextIsbn(f.isbn, f.isbnSrc, bookEntry(k), { editing: !!S.editId, ownBook: k === f.editKey }); // v4
+    const e = bookEntry(k);
+    const n = nextIsbn(f.isbn, f.isbnSrc, e, { editing: !!S.editId, ownBook: k === f.editKey }); // v4
     f.isbnSrc = n.src;
+    // item 2 R82 v2: a value from an entry brings its meta snapshot; an emptied value drops it
+    if (e && e.isbn) f.isbnMeta = metaOf(e);
+    else if (!n.isbn) f.isbnMeta = null;
     if (n.isbn === f.isbn) return;
     f.isbn = n.isbn; isbn.value = n.isbn;
     lookups.cancel(); clearSearching(); isbnChip.replaceChildren();
@@ -365,6 +374,7 @@ function yeni(body, dock) {
       return;
     }
     if (r.status !== 'found') return setMsg(r.status === 'notfound' ? ISBN_MSG.notfound : ISBN_MSG.offline);
+    f.found = { isbn: v, publisher: r.publisher || '' }; // item 2 R82 v2: after the liveness check, only on found
     const p = fillPlan(f, r);
     setBook(p.title, p.author, true);
     if (p.chip) {
@@ -434,7 +444,8 @@ function save() {
   // B2: the stored `pics`, malformed or not, stays. A quote gone from the store (13.5) keeps the form's pictures.
   const gone = S.editId && !store.snapshot().quotes.some((q) => q.id === S.editId);
   if (!f.picsTouched && !gone) delete res.fields.pics;
-  const r = S.editId ? store.update(S.editId, res.fields, { isbn }) : store.add(res.fields, { isbn });
+  const opts = saveOpts(isbn, f.isbn, f.found, f.isbnMeta); // item 2 R82 v2: { isbn, from, yayinevi }
+  const r = S.editId ? store.update(S.editId, res.fields, opts) : store.add(res.fields, opts);
   if (!r.ok) return setMsg(r.reason === 'isbn' ? ISBN_MSG.invalid : 'Kaydedilemedi: yer yok; dışa aktar');
   lookups.cancel();
   const wasEdit = !!S.editId;
@@ -443,6 +454,13 @@ function save() {
     (r.reopened ? ` · Kitap yeniden açıldı: ${r.quote.title}` : ''); // R27
   S.screen = wasEdit ? 'liste' : 'yeni';
   render();
+}
+
+// ISBN item 2, R80 v2 / R81 v2: the small line of a book with an isbn, text nodes only; '' without isbn.
+function isbnRow(entry) {
+  const l = isbnLine(entry);
+  if (!l) return '';
+  return h('div', { class: 'meta isbnline' }, l.text, ...(l.mark ? [' · Open Library ', h('span', { title: MARK_TITLE }, '✓')] : []));
 }
 
 function card(q) {
@@ -491,6 +509,7 @@ function liste(body, dock) {
           S.picsOk ? coverSlot(g.key, false) : '', // R36 / R40
           h('span', { class: 't' }, `${g.label}${g.author && g.label === g.title ? ' — ' + g.author : ''} · ${g.quotes.length}`),
           tap({ class: 'chip', onclick: () => { S.sheet = { key: g.key, title: g.title, count: total.get(g.key) ?? g.quotes.length }; render(); } }, 'Bitti')),
+        isbnRow(s.books.find((b) => b.key === g.key)), // item 2 R80 v2: a sibling right after the .grp row
         ...g.quotes.map(card)]);
     } else if (S.view === 'tarih') {
       nodes = groupByDate(raw).flatMap((m) => [h('div', { class: 'grp' }, m.label),
@@ -559,7 +578,8 @@ function biten(body, dock) {
         S.picsOk ? coverSlot(b.key, true) : '', // R36: read-only except "Değiştir"; R40
         h('div', { class: 'grow' },
           h('div', { class: 'note' }, b.label + (b.author && b.label === b.title ? ' — ' + b.author : '')),
-          h('div', { class: 'meta' }, `${b.count} not · ${niceDate(b.closed)}`))),
+          h('div', { class: 'meta' }, `${b.count} not · ${niceDate(b.closed)}`),
+          isbnRow(b))), // item 2 R80 v2: a second .meta inside .grow
       h('div', { class: 'row2' },
         tap({ class: 'chip grow', onclick: () => openExport(quotesOf(b.key), 'md') }, 'Dışa aktar'),
         tap({ class: 'chip grow', onclick: () => {

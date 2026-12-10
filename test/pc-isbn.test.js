@@ -390,3 +390,19 @@ test('lead fixes 2 and 3: controls, BOM and surrogate halves are stripped; web t
   assert.equal(author, 'Ernest Nagel');
   assert.ok(!hasBad(line));
 });
+
+// ---------- item 2 R84 (design-isbn.md §9a): the PC ignores the phone's meta ----------
+
+test('item 2 R84: a zip whose book entry has isbnFrom and yayinevi imports exactly as one without them', async (t) => {
+  const a = q({ title: 'Gödel Kanıtlaması', author: 'Ernest Nagel' });
+  const out = [];
+  for (const extra of [{}, { isbnFrom: 'ol', yayinevi: 'Alfa Yayinlari' }]) {
+    const v = mkVault(t);
+    const f = byIsbn(fixtures);
+    const r = await run(v, zipOf([a], [entry(a, { isbn: '9786254491849', ...extra })]), f);
+    assert.equal(r.code, 0, r.lines.join('\n'));
+    out.push({ calls: f.calls.length, note: read(v, `${K}/godel-kanitlamasi.md`), summary: summary(r), lines: r.lines.slice(1, -1) }); // line 0 names the inbox file
+  }
+  assert.deepEqual(out[1], out[0]);
+  assert.ok(out[1].note.includes('yayinevi: "Alfa Yayınları"'), 'BKM stays the vault source of yayinevi');
+});

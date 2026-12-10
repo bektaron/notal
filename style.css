@@ -30,6 +30,7 @@ textarea.exp{min-height:60vh;font:17px/1.5 ui-monospace,Consolas,monospace}
 .note{color:#4b463d;margin-bottom:6px}
 .a{color:var(--mut);font-size:14px}
 .meta{font-size:13px;color:var(--mut)}
+.isbnline{margin:-2px 0 6px;overflow-wrap:anywhere}
 .notice{background:var(--warn);border-radius:12px;padding:10px 12px;font-size:14px;margin:10px 0}
 .msg{font-size:14px;color:var(--mut);min-height:20px;margin:4px 0}
 .msg.err{color:#8a3b2a}
