@@ -1,5 +1,6 @@
 // UI of the local app (slice 2b). All text is set with textContent; no third-party code. Network only on Bul
-// (ISBN R61, src/isbn.js): openlibrary.org, ISBN only.
+// (ISBN R61, src/isbn.js): openlibrary.org, ISBN only; and Drive yedeği (design-drive R82, R86, src/drive.js):
+// his own Apps Script address, only when he taps there in slice 1.
 import { createStore, backupOnce } from './src/store.js';
 import { validateInput, parseStore, picIds, addPic, MAX_PICS } from './src/format.js';
 import { parseTags } from './src/tags.js';
@@ -12,6 +13,7 @@ import { readingChips, currentBook, doneBooks, groupByBook, groupByDate, groupBy
 import { createPicStore, idbBackend } from './src/picstore.js';
 import { buildZip, zipWanted, scopeBooks, readyText } from './src/zipexport.js';
 import { ISBN_MSG, isbnForSave, toIsbn13, lookupIsbn, createRequests, fillPlan, chipText, nextIsbn, metaOf, saveOpts, isbnLine, MARK_TITLE } from './src/isbn.js';
+import { readSetting, writeSetting, makeKey, statusText, probe, measure, measureText, MB } from './src/drive.js';
 
 const NOTICE_R14 = 'Kayıtlar yalnız bu telefonda. Safari 7 gün hiç açılmazsa silebilir; dışa aktarıp yedekle.';
 const HINT_R18 = "Kameradan metin: klavyedeki simgeye bas. Simge yoksa Notlar'da tara, buraya yapıştır.";
@@ -31,6 +33,8 @@ try { if (typeof indexedDB !== 'undefined') indexedDB.deleteDatabase('notal-dene
 const store = createStore(storage);
 const lookups = createRequests(); // ISBN R61
 const SEARCHING = 'Aranıyor…';
+// The app's one call of fetch: Bul (src/isbn.js) and Drive yedeği (src/drive.js) both go through it.
+const net = (url, init) => fetch(url, init);
 let lastBul = 0; // the id of the newest Bul, so a dropped older answer leaves the newer note alone
 const picstore = createPicStore({ backend: idbBackend(), storage: typeof navigator !== 'undefined' ? navigator.storage : undefined });
 
@@ -368,7 +372,7 @@ function yeni(body, dock) {
     const id = lookups.start();
     lastBul = id;
     noteMsg(SEARCHING);
-    const r = await lookupIsbn(v, { fetch: (url, init) => fetch(url, init) });
+    const r = await lookupIsbn(v, { fetch: net });
     if (!lookups.live(id) || S.form !== f || S.screen !== 'yeni' || !isbn.isConnected) {
       if (lastBul === id) clearSearching(); // a newer Bul keeps its own note
       return;
@@ -551,9 +555,72 @@ function ayarlar(body) {
       tap({ class: 'row', onclick: () => openExport(s.quotes, 'json') }, 'Tüm kayıtları JSON olarak dışa aktar'),
       (s.status === 'corrupt' || s.status === 'newer') ? tap({ class: 'row', onclick: openRaw }, 'Ham kaydı dışa aktar') : '',
       h('label', { class: 'row', 'data-tap': '' }, 'İçe aktar (JSON)', file)),
+    driveSection(),
     h('div', { class: 'set' }, h('div', { class: 'row' }, `Kayıt sayısı: ${s.quotes.length}`), h('div', { class: 'row' }, 'Kayıt sürümü: 2'), h('div', { class: 'row' }, `Uygulama sürümü: ${SHELL_VERSION}`),
       S.picsOk === false ? h('div', { class: 'row' }, 'Görseller bu tarayıcıda saklanamıyor') : '', // R40
       persistRow()));
+}
+
+// design-drive R82 (address, key, Kaydet), R85 (slice-1 status line), R86 (Dene) and the A3 measurement row
+// "Ölçüm (geçici)", shown only with a saved address. The logic is in src/drive.js; every request runs in the
+// background and its answer is written into this section. `said`: a note shown after a rebuild (Kaydet).
+function driveSection(said = '') {
+  let st = readSetting(storage);
+  if (st.status === 'off' && !st.key) {
+    // R81: a fresh phone keeps its key from the first look, so it stays the same while he sets up the bridge.
+    const k = makeKey();
+    st = writeSetting(storage, { url: '', key: k }).ok ? readSetting(storage) : { ...st, key: k };
+  }
+  const plain = { 'data-tap': '', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' };
+  const url = h('input', { class: 'f', type: 'url', inputmode: 'url', placeholder: '…/macros/s/…/exec', 'aria-label': 'Köprü adresi', ...plain });
+  url.value = st.url;
+  const key = h('input', { class: 'f grow', type: 'text', 'aria-label': 'Anahtar', ...plain });
+  key.value = st.key || makeKey(); // lost or unreadable setting: a new key is offered, stored only by Kaydet
+  const line = h('div', { class: 'msg' });
+  const say = (t) => { line.textContent = t; line.hidden = !t; };
+  say(statusText(st));
+  const note = h('div', { class: 'hint' }, said);
+  let busy = false;
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(key.value); note.textContent = 'Anahtar kopyalandı'; } catch { key.focus(); key.select(); note.textContent = 'Kopyalanamadı; anahtar seçili, elle kopyala'; }
+  };
+  const save = () => {
+    const r = writeSetting(storage, { url: url.value, key: key.value.trim() });
+    if (!r.ok) { note.textContent = r.text; return; }
+    box.replaceWith(driveSection('Kaydedildi'));
+  };
+  const dene = async () => {
+    if (busy) return;
+    busy = true;
+    say('Deneniyor…');
+    try { say((await probe(url.value, { fetch: net })).text); } finally { busy = false; }
+  };
+  const results = h('div', {});
+  const measureBtn = (n) => tap({ class: 'chip grow', onclick: async () => {
+    if (busy) return;
+    busy = true;
+    note.textContent = `${n} MB gönderiliyor…`;
+    try {
+      const r = await measure(st.url, st.key, n * MB, { fetch: net });
+      results.append(h('div', { class: 'hint' }, measureText(n, r)));
+      note.textContent = '';
+    } finally { busy = false; }
+  } }, `${n} MB`);
+  const box = h('div', { class: 'set' },
+    h('div', { class: 'row' }, 'Drive yedeği'),
+    h('div', { class: 'row' }, h('div', { class: 'grow' },
+      field('Köprü adresi', url),
+      field('Anahtar', h('div', { class: 'row2' }, key, tap({ class: 'chip', onclick: copy }, 'Kopyala'))),
+      h('div', { class: 'row2' },
+        tap({ class: 'chip grow', onclick: () => { key.value = makeKey(); note.textContent = "Yeni anahtar: Kaydet'e bas, köprüdeki NOTAL_KEY'i de değiştir"; } }, 'Yeni anahtar'),
+        tap({ class: 'chip grow', onclick: save }, 'Kaydet'),
+        tap({ class: 'chip grow', onclick: dene }, 'Dene')),
+      line, note)),
+    st.status === 'on' ? h('div', { class: 'row' }, h('div', { class: 'grow' },
+      h('div', {}, 'Ölçüm (geçici)'),
+      h('div', { class: 'row2' }, ...[1, 10, 40].map(measureBtn)),
+      results)) : '');
+  return box;
 }
 
 // R45: "Kalıcı depolama: açık/kapalı" from persisted(); nothing when the call does not exist.

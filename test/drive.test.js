@@ -294,3 +294,16 @@ test('R87: shell 12 in shell.json, sw.js and app.js; src/drive.js listed; README
   const readme = read('README.md');
   assert.ok(readme.includes('Bul: openlibrary.org, ISBN only; Drive yedeği: his own Apps Script address, the full zip'));
 });
+
+test('R82 in the app: Ayarlar has the Drive yedeği section; the measurement row only with a saved address', () => {
+  const app = read('app.js');
+  assert.ok(app.includes("from './src/drive.js'"));
+  const start = app.indexOf('function ayarlar');
+  const body = app.slice(start, app.indexOf('\n}\n', start));
+  assert.ok(body.includes('driveSection()'));
+  const d = app.slice(app.indexOf('function driveSection'), app.indexOf('\n}\n', app.indexOf('function driveSection')));
+  for (const t of ['Drive yedeği', 'Kopyala', 'Yeni anahtar', 'Dene', 'Kaydet', 'Ölçüm (geçici)', 'probe(', 'measure(', 'statusText(']) assert.ok(d.includes(t), t);
+  assert.match(d, /st\.status === 'on' \?/); // the measurement row
+  for (const n of ['1', '10', '40']) assert.ok(d.includes(n), n);
+  assert.ok(!/https?:\/\//.test(read('src/drive.js')), 'no literal address in src/drive.js (R11 test)');
+});
