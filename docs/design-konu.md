@@ -14,7 +14,7 @@ Owner's words (FEL-12, 2026-12-10): *"S1 : NotAl PC tarafı devam edecek"* · as
 
 Status: paused before slice 1 by his word, FEL-12, 2026-12-10: *"Şimdilik bekle"*. Nothing built.
 
-Path: code job order (code-procedure §1.5; estimate over one hour). Estimate: about 2 hours, 2 slices. Nothing leaves the machine; no deletion; no money.
+Path: full path (code-procedure §1.6 v1.8: more than three files). Size: 2 slices; no duration is stated (conduct §3 v1.93, his word FEL-12). Nothing leaves the machine; no deletion; no money.
 Base commits: `kitap-alintilari` `main` `3bb8540`; `felsefem` `8222f5d`. Base note md5: `outputs/notlar/kitaplar/anlam-haritalari.md` = `be7971cfe7f64a542fefe5b00d249664`.
 Files read: `pc/lib/render.mjs` (block shape), `pc/lib/merge.mjs` lines 78–103 and 485–500 (block ids, re-import), `.claude/skills/notal-al/SKILL.md`, `system/taxonomy.md` §2–§3, `outputs/notlar/kitaplar/anlam-haritalari.md`, both zips in `resources/notal/` (JSON read).
 

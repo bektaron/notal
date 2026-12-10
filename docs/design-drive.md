@@ -13,7 +13,7 @@
 
 Owner's words (FEL-12, 2026-12-10): *"Ben sürekli zip paylaşmak istmeiyorum , önce zip i telefona kaydeet sonra pc ye gönder bunlar uzun"* · offered A (one tap) and B (automatic): *"B: Tam otomatik"* · after the OneDrive measurement: *"Drive a koyalım"* · offered a bridge (Apps Script) or direct Drive with a tap about every hour: *"1: Apps Script köprüsü"*. Decision K-014.
 
-Path: code job order (estimate over one hour; data leaves the machine, by his word above). Estimate: about 6 hours, 3 slices.
+Path: full path (code-procedure §1.6 v1.8: more than three files; data leaves the machine, by his word above). Size: 3 slices; no duration is stated (conduct §3 v1.93, his word FEL-12).
 Base commits: `kitap-alintilari` `main` `3bb8540`; `felsefem` `8222f5d`.
 Files read: `app.js` (export modal 632–738, `ayarlar` 539–566, `save` 436), `src/zipexport.js`, `sw.js`, `shell.json`, `README.md`, `docs/design-v2.md` R11/§83, `docs/design-isbn.md` R61/R67, `.claude/skills/notal-al/SKILL.md`, `pc/lib/merge.mjs` (ledger 157–176, re-import 490–498).
 v2 answers the design audit (§8); its findings are cited as B1–B14.
