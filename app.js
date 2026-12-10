@@ -16,7 +16,7 @@ import { ISBN_MSG, isbnForSave, toIsbn13, lookupIsbn, createRequests, fillPlan, 
 const NOTICE_R14 = 'Kayıtlar yalnız bu telefonda. Safari 7 gün hiç açılmazsa silebilir; dışa aktarıp yedekle.';
 const HINT_R18 = "Kameradan metin: klavyedeki simgeye bas. Simge yoksa Notlar'da tara, buraya yapıştır.";
 // B8: the shell version of this code; a test keeps it equal to shell.json.
-const SHELL_VERSION = 10;
+const SHELL_VERSION = 11;
 const MONTHS = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
 
 let storage;
@@ -551,7 +551,7 @@ function ayarlar(body) {
       tap({ class: 'row', onclick: () => openExport(s.quotes, 'json') }, 'Tüm kayıtları JSON olarak dışa aktar'),
       (s.status === 'corrupt' || s.status === 'newer') ? tap({ class: 'row', onclick: openRaw }, 'Ham kaydı dışa aktar') : '',
       h('label', { class: 'row', 'data-tap': '' }, 'İçe aktar (JSON)', file)),
-    h('div', { class: 'set' }, h('div', { class: 'row' }, `Kayıt sayısı: ${s.quotes.length}`), h('div', { class: 'row' }, 'Kayıt sürümü: 2'),
+    h('div', { class: 'set' }, h('div', { class: 'row' }, `Kayıt sayısı: ${s.quotes.length}`), h('div', { class: 'row' }, 'Kayıt sürümü: 2'), h('div', { class: 'row' }, `Uygulama sürümü: ${SHELL_VERSION}`),
       S.picsOk === false ? h('div', { class: 'row' }, 'Görseller bu tarayıcıda saklanamıyor') : '', // R40
       persistRow()));
 }

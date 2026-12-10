@@ -408,12 +408,21 @@ test('R66: notal.json carries isbn on the book entry', () => {
 });
 
 // ---------- R67 ----------
-// Item 2 (design-isbn.md §9a) raised the shell from 9 to 10.
-test('R67 / item 2: shell 10 in shell.json, sw.js and app.js; src/isbn.js listed; README names the one network use', () => {
+// Item 2 (design-isbn.md §9a) raised the shell from 9 to 10; the app-version row raised it to 11.
+test('R67 / item 2: shell 11 in shell.json, sw.js and app.js; src/isbn.js listed; README names the one network use', () => {
   const shell = JSON.parse(read('shell.json'));
-  assert.equal(shell.version, 10);
-  assert.match(read('sw.js'), /const VERSION = 10;/);
-  assert.match(read('app.js'), /const SHELL_VERSION = 10;/);
+  assert.equal(shell.version, 11);
+  assert.match(read('sw.js'), /const VERSION = 11;/);
+  assert.match(read('app.js'), /const SHELL_VERSION = 11;/);
   assert.ok(shell.files.includes('./src/isbn.js'));
   assert.ok(read('README.md').includes('only on Bul: openlibrary.org, ISBN only'));
+});
+
+test('ayarlar: the info set shows "Uygulama sürümü: " with SHELL_VERSION, right after "Kayıt sürümü: 2"', () => {
+  const app = read('app.js');
+  const start = app.indexOf('function ayarlar');
+  assert.ok(start >= 0);
+  const body = app.slice(start, app.indexOf('\n}\n', start));
+  const row = "h('div', { class: 'row' }, `Uygulama sürümü: ${SHELL_VERSION}`)";
+  assert.ok(body.includes("h('div', { class: 'row' }, 'Kayıt sürümü: 2'), " + row));
 });

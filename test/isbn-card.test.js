@@ -1,5 +1,5 @@
 // Item 2 of docs/design-isbn.md (§9, as amended by §9a): the ISBN on the book card. R80 v2 where, R81 v2 text,
-// R82 v2 what is stored, R83 v2 carrying, R84 export, R85 the existing book; shell 10 is in test/isbn.test.js.
+// R82 v2 what is stored, R83 v2 carrying, R84 export, R85 the existing book; shell 11 is in test/isbn.test.js.
 // No test reaches the network: every lookup gets a fake fetch.
 import test from 'node:test';
 import assert from 'node:assert/strict';
