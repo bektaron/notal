@@ -1,5 +1,5 @@
-// docs/design-drive.md: R82 the Drive setting and key, R84 the send timeout and cap, R85 the status lines,
-// R86 the Dene probe. Pure: storage, fetch, random
+// docs/design-drive.md: R82 the Drive setting and key, R84 the send (sendZip), its timeout, cap and name, R85 the
+// status lines of the setting, R86 the Dene probe. Pure: storage, fetch, random
 // source and clock are passed in, so node tests run this with fakes. The only address it talks to is the one
 // he saved: his own Apps Script web app.
 
@@ -13,7 +13,7 @@ export const MB = 1024 * 1024;
 export const DRIVE_MAX_BYTES = 7.5 * MB;
 export const PROBE_TIMEOUT_MS = 15000;
 // R80: the bridge's `why` values; any other answer is unreadable.
-const WHY = ['anahtar', 'ad', 'tarih', 'zip', 'boyut', 'istek'];
+export const WHY = ['anahtar', 'ad', 'tarih', 'zip', 'boyut', 'istek', 'mesgul', 'klasor'];
 
 export const DRIVE_MSG = {
   off: 'Drive yedeği kapalı',
@@ -166,4 +166,45 @@ export async function probe(url, { fetch: fetchFn, timeoutMs = PROBE_TIMEOUT_MS 
   if (r.status !== 'ok') return { ok: false, text: failText(r) };
   if (isObj(r.data) && r.data.ok === true && r.data.notal === 1) return { ok: true, text: DRIVE_MSG.ok };
   return { ok: false, text: DRIVE_MSG.notBridge };
+}
+
+// R84: the local calendar day of `d` as YYYY-MM-DD (the phone's own zone, Istanbul for him).
+export function localDate(d) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+// R84: the name of the automatic zip.
+export function autoName(d) {
+  return `notal-oto-${localDate(d)}.zip`;
+}
+
+// R83: a moment as local ISO 8601 with its offset, e.g. 2026-12-10T14:32:05.120+03:00.
+export function isoLocal(d) {
+  const p = (n, w = 2) => String(n).padStart(w, '0');
+  const off = -d.getTimezoneOffset();
+  const sign = off >= 0 ? '+' : '-';
+  const a = Math.abs(off);
+  return `${localDate(d)}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}` +
+    `${sign}${p(Math.floor(a / 60))}:${p(a % 60)}`;
+}
+
+// R84: one POST of { key, name, data } (data: the zip in base64) as a CORS simple request, with the timeout of
+// R84 for the zip's size. Returns { ok: true } or { ok: false, kind } with kind 'offline' · 'timeout' · 'http'
+// (code) · 'unreadable' · 'key' · 'why' (why, one of WHY but anahtar) · 'short' (the bridge counted other bytes).
+export async function sendZip(url, key, bytes, name, { fetch: fetchFn, timeoutMs } = {}) {
+  const u = validUrl(url);
+  if (!u || !validKey(key)) return { ok: false, kind: 'unreadable' };
+  const body = JSON.stringify({ key, name, data: toBase64(bytes) });
+  const r = await request(fetchFn, u, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body },
+    timeoutMs ?? sendTimeoutMs(bytes.length));
+  if (r.status === 'http') return { ok: false, kind: 'http', code: r.code };
+  if (r.status !== 'ok') return { ok: false, kind: r.status };
+  const d = r.data;
+  if (!isObj(d)) return { ok: false, kind: 'unreadable' };
+  if (d.ok === false && d.why === 'anahtar') return { ok: false, kind: 'key' };
+  if (d.ok === false && WHY.includes(d.why)) return { ok: false, kind: 'why', why: d.why };
+  if (d.ok !== true || !Number.isInteger(d.bytes)) return { ok: false, kind: 'unreadable' };
+  if (d.bytes !== bytes.length) return { ok: false, kind: 'short' };
+  return { ok: true };
 }

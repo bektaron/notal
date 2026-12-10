@@ -1,5 +1,5 @@
 {
-  "version": 12,
+  "version": 13,
   "files": [
     "./",
     "./index.html",
@@ -10,6 +10,7 @@
     "./icon-512.png",
     "./src/books.js",
     "./src/drive.js",
+    "./src/drivesync.js",
     "./src/export.js",
     "./src/format.js",
     "./src/ids.js",

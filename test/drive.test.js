@@ -250,11 +250,11 @@ test('R87 / B10: sw.js leaves a request to another origin alone; same-origin GET
   assert.equal(fire('POST', URL_OK), 0);
 });
 
-test('R87: shell 12 in shell.json, sw.js and app.js; src/drive.js listed; README names the Drive network use', () => {
+test('R87: shell 12 or later in shell.json, sw.js and app.js (drivesync.test.js pins 13); src/drive.js listed; README names the Drive network use', () => {
   const shell = JSON.parse(read('shell.json'));
-  assert.equal(shell.version, 12);
-  assert.match(read('sw.js'), /const VERSION = 12;/);
-  assert.match(read('app.js'), /const SHELL_VERSION = 12;/);
+  assert.ok(shell.version >= 12);
+  assert.match(read('sw.js'), new RegExp(`const VERSION = ${shell.version};`));
+  assert.match(read('app.js'), new RegExp(`const SHELL_VERSION = ${shell.version};`));
   assert.ok(shell.files.includes('./src/drive.js'));
   const readme = read('README.md');
   assert.ok(readme.includes('Bul: openlibrary.org, ISBN only; Drive yedeği: his own Apps Script address, the full zip'));
@@ -267,7 +267,7 @@ test('R82 in the app: Ayarlar has the Drive yedeği section; the A3 measurement 
   const body = app.slice(start, app.indexOf('\n}\n', start));
   assert.ok(body.includes('driveSection()'));
   const d = app.slice(app.indexOf('function driveSection'), app.indexOf('\n}\n', app.indexOf('function driveSection')));
-  for (const t of ['Drive yedeği', 'Kopyala', 'Yeni anahtar', 'Dene', 'Kaydet', 'probe(', 'statusText(']) assert.ok(d.includes(t), t);
+  for (const t of ['Drive yedeği', 'Kopyala', 'Yeni anahtar', 'Dene', 'Kaydet', 'probe(', 'sync.status()']) assert.ok(d.includes(t), t);
   // A3 is measured (design-drive §8): the measurement row and its code leave in slice 2.
   for (const t of ['Ölçüm', 'measure', 'olcum']) {
     assert.ok(!app.includes(t), 'app.js: ' + t);

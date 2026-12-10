@@ -1,6 +1,6 @@
 // UI of the local app (slice 2b). All text is set with textContent; no third-party code. Network only on Bul
 // (ISBN R61, src/isbn.js): openlibrary.org, ISBN only; and Drive yedeği (design-drive R82, R86, src/drive.js):
-// his own Apps Script address, only when he taps there in slice 1.
+// his own Apps Script address: Dene on his tap, and the automatic send of the full zip (src/drivesync.js, R83).
 import { createStore, backupOnce } from './src/store.js';
 import { validateInput, parseStore, picIds, addPic, MAX_PICS } from './src/format.js';
 import { parseTags } from './src/tags.js';
@@ -13,12 +13,13 @@ import { readingChips, currentBook, doneBooks, groupByBook, groupByDate, groupBy
 import { createPicStore, idbBackend } from './src/picstore.js';
 import { buildZip, zipWanted, scopeBooks, readyText } from './src/zipexport.js';
 import { ISBN_MSG, isbnForSave, toIsbn13, lookupIsbn, createRequests, fillPlan, chipText, nextIsbn, metaOf, saveOpts, isbnLine, MARK_TITLE } from './src/isbn.js';
-import { DRIVE_MSG, readSetting, writeSetting, makeKey, statusText, probe } from './src/drive.js';
+import { DRIVE_MSG, readSetting, writeSetting, makeKey, probe } from './src/drive.js';
+import { createDriveSync } from './src/drivesync.js';
 
 const NOTICE_R14 = 'Kayıtlar yalnız bu telefonda. Safari 7 gün hiç açılmazsa silebilir; dışa aktarıp yedekle.';
 const HINT_R18 = "Kameradan metin: klavyedeki simgeye bas. Simge yoksa Notlar'da tara, buraya yapıştır.";
 // B8: the shell version of this code; a test keeps it equal to shell.json.
-const SHELL_VERSION = 12;
+const SHELL_VERSION = 13;
 const MONTHS = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
 
 let storage;
@@ -37,6 +38,10 @@ const SEARCHING = 'Aranıyor…';
 const net = (url, init) => fetch(url, init);
 let lastBul = 0; // the id of the newest Bul, so a dropped older answer leaves the newer note alone
 const picstore = createPicStore({ backend: idbBackend(), storage: typeof navigator !== 'undefined' ? navigator.storage : undefined });
+// design-drive R83-R85: the automatic send of the full zip (every quote and book, as Ayarlar's full export);
+// it sends only while an address is saved. Its status line is written into the Drive section when it is shown.
+const sync = createDriveSync({ storage, fetch: net, data: () => ({ ...store.snapshot(), source: picstore }),
+  onStatus: (t) => { if (refs.driveAuto && refs.driveAuto.isConnected) refs.driveAuto.textContent = t; } });
 
 function today() {
   const d = new Date();
@@ -236,6 +241,7 @@ function pickCover(k) {
     noteMsg('Kapak hazırlanıyor…');
     const r = await picstore.setCover(k, file);
     if (!r.ok) return setMsg(r.reason === 'decode' ? 'Bu görsel açılamadı' : 'Görsel kaydedilemedi: yer yok; dışa aktar');
+    sync.change(); // design-drive R83: the cover is in the zip
     S.msg = '';
     noteMsg('');
     if (S.full && S.full.cover && S.full.cover.key === k) { S.full.cover.pic = r.id; render(); }
@@ -250,6 +256,7 @@ function coverView(c) {
   const remove = async () => {
     const r = await picstore.removeCover(c.key);
     if (!r.ok) return setMsg('Kapak kaldırılamadı');
+    sync.change(); // design-drive R83: the cover is in the zip
     close();
   };
   const pic = c.pic ? picEl(c.pic, 'full', 'fullpic') : h('div', { class: 'fullpic none' }, 'görsel okunamadı');
@@ -451,6 +458,7 @@ function save() {
   const opts = saveOpts(isbn, f.isbn, f.found, f.isbnMeta); // item 2 R82 v2: { isbn, from, yayinevi }
   const r = S.editId ? store.update(S.editId, res.fields, opts) : store.add(res.fields, opts);
   if (!r.ok) return setMsg(r.reason === 'isbn' ? ISBN_MSG.invalid : 'Kaydedilemedi: yer yok; dışa aktar');
+  if (!r.unchanged) sync.change(); // design-drive R83
   lookups.cancel();
   const wasEdit = !!S.editId;
   S.editId = null; S.form = blank(); S.undo = null;
@@ -575,9 +583,12 @@ function driveSection(said = '') {
   url.value = st.url;
   const key = h('input', { class: 'f grow', type: 'text', 'aria-label': 'Anahtar', ...plain });
   key.value = st.key || makeKey() || ''; // lost or unreadable setting: a new key is offered, stored only by Kaydet
+  // R85: the automatic send's line (off, lost, last send, failures); `line` below is Dene's answer.
+  const auto = h('div', { class: 'row' }, sync.status());
+  refs.driveAuto = auto;
   const line = h('div', { class: 'msg' });
   const say = (t) => { line.textContent = t; line.hidden = !t; };
-  say(statusText(st));
+  say('');
   // No secure random source (§8 queued): the line says so and no key is offered.
   const note = h('div', { class: 'hint' }, key.value ? said : DRIVE_MSG.noRandom);
   let busy = false;
@@ -597,6 +608,7 @@ function driveSection(said = '') {
   };
   const box = h('div', { class: 'set' },
     h('div', { class: 'row' }, 'Drive yedeği'),
+    auto,
     h('div', { class: 'row' }, h('div', { class: 'grow' },
       field('Köprü adresi', url),
       field('Anahtar', h('div', { class: 'row2' }, key, tap({ class: 'chip', onclick: copy }, 'Kopyala'))),
@@ -636,6 +648,7 @@ function biten(body, dock) {
         tap({ class: 'chip grow', onclick: () => openExport(quotesOf(b.key), 'md') }, 'Dışa aktar'),
         tap({ class: 'chip grow', onclick: () => {
           const r = store.setStatus(b.key, 'reading', today());
+          if (r.ok) sync.change(); // design-drive R83
           S.msg = r.ok ? `Yeniden açıldı: ${b.title}` : failText(r);
           render();
         } }, 'Yeniden aç'))))
@@ -661,6 +674,7 @@ function sheetView() {
         const r = store.setStatus(m.key, 'done', today());
         S.sheet = null;
         if (!r.ok) { S.msg = failText(r); render(); return; }
+        sync.change(); // design-drive R83
         if (!S.editId) S.form = blank(); // R28: the closed book no longer prefills the form
         openExport(quotes, 'md');
       } }, 'Bitti, dışa aktar'),
@@ -674,6 +688,7 @@ async function importFile(e) {
   if (p.status !== 'ok') S.msg = 'İçe aktarılamadı';
   else {
     const r = store.importQuotes(p.quotes, p.books ?? []);
+    if (r.ok) sync.change(); // design-drive R83: an import can add quotes and books
     S.msg = r.ok
       ? `${r.added} alıntı eklendi` + (r.inDone ? `; ${r.inDone} tanesi biten kitaplarda` : '') + (r.rejected ? `, ${r.rejected} okunamadı` : '')
       : 'Kaydedilemedi: yer yok; dışa aktar';
@@ -825,6 +840,9 @@ picstore.available().then((ok) => {
   else if (ok && S.screen === 'liste' && S.view === 'kitap' && refs.drawList) refs.drawList(); // the search field stays
   else if (ok && S.screen === 'biten') render(); // no text field on this screen
 });
+
+sync.wake(); // R83: on start, a change newer than the last good send is sent now
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync.wake(); });
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').then((r) => r.update()).catch(() => {});
