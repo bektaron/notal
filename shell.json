@@ -9,6 +9,7 @@
     "./icon-192.png",
     "./icon-512.png",
     "./src/books.js",
+    "./src/drive.js",
     "./src/export.js",
     "./src/format.js",
     "./src/ids.js",
