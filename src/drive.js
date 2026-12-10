@@ -8,8 +8,9 @@ export const DRIVE_FLAG = 'notal.drive.kuruldu';
 export const KEY_LEN = 24;
 export const KEY_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 export const MB = 1024 * 1024;
-// R84: the zip cap until A3 measures the ceiling; slice 2 reads it from here.
-export const DRIVE_MAX_BYTES = 30 * MB;
+// R84: the zip cap. A3 (his phone, Wi-Fi) passed 10 MB and failed 40 MB; 10 MB minus a quarter. The bridge
+// holds the same number in MAX_BYTES.
+export const DRIVE_MAX_BYTES = 7.5 * MB;
 export const PROBE_TIMEOUT_MS = 15000;
 // R80: the bridge's `why` values; any other answer is unreadable.
 const WHY = ['anahtar', 'ad', 'tarih', 'zip', 'boyut', 'istek'];

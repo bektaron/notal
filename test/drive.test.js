@@ -144,9 +144,9 @@ test('R82: notal.drive never appears in toJson, the zip or the Markdown export',
 });
 
 // ---------- R84 formula and cap ----------
-test('R84: timeout 60 s + 10 s per started MB, at most 300 s; cap 30 MB', () => {
+test('R84: timeout 60 s + 10 s per started MB, at most 300 s; cap 7.5 MB (A3)', () => {
   assert.equal(MB, 1024 * 1024);
-  assert.equal(DRIVE_MAX_BYTES, 30 * MB);
+  assert.equal(DRIVE_MAX_BYTES, 7.5 * MB);
   assert.equal(sendTimeoutMs(0), 60000);
   assert.equal(sendTimeoutMs(1), 70000);
   assert.equal(sendTimeoutMs(MB), 70000);

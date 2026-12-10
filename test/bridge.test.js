@@ -134,7 +134,7 @@ test('R80: the file holds no address, key, name or e-mail, and only the two entr
   const b = bridge();
   assert.equal(typeof b.ctx.doGet, 'function');
   assert.equal(typeof b.ctx.doPost, 'function');
-  assert.equal(b.ctx.MAX_BYTES, 30 * MB);
+  assert.equal(b.ctx.MAX_BYTES, 7.5 * MB); // A3: 10 MB measured, minus a quarter
 });
 
 test('R80: doGet answers {ok:true, notal:1} and writes nothing', () => {

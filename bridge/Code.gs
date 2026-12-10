@@ -6,8 +6,8 @@
 // Script properties: NOTAL_KEY (the key the phone shows, set by him) and NOTAL_FOLDER (set on first use).
 // No address, key or name of anyone is written in this file.
 
-// R84: the cap on the decoded zip, in bytes, until the A3 measurement sets it.
-var MAX_BYTES = 30 * 1024 * 1024;
+// R84: the cap on the decoded zip, in bytes: A3 passed 10 MB, minus a quarter. The phone holds the same number.
+var MAX_BYTES = 7.5 * 1024 * 1024;
 var ZONE = 'Europe/Istanbul';
 var FOLDER_NAME = 'NotAl';
 var NAME_RE = /^notal-oto-(\d{4}-\d{2}-\d{2})\.zip$/;
