@@ -408,12 +408,13 @@ test('R66: notal.json carries isbn on the book entry', () => {
 });
 
 // ---------- R67 ----------
-// Item 2 (design-isbn.md §9a) raised the shell from 9 to 10; the app-version row raised it to 11.
-test('R67 / item 2: shell 11 in shell.json, sw.js and app.js; src/isbn.js listed; README names the one network use', () => {
+// Item 2 (design-isbn.md §9a) raised the shell from 9 to 10; the app-version row raised it to 11; design-drive
+// R87 to 12 (test/drive.test.js pins 12, so this one only requires 11 or later).
+test('R67 / item 2: shell 11 or later in shell.json, sw.js and app.js; src/isbn.js listed; README names the Bul network use', () => {
   const shell = JSON.parse(read('shell.json'));
-  assert.equal(shell.version, 11);
-  assert.match(read('sw.js'), /const VERSION = 11;/);
-  assert.match(read('app.js'), /const SHELL_VERSION = 11;/);
+  assert.ok(shell.version >= 11);
+  assert.match(read('sw.js'), new RegExp(`const VERSION = ${shell.version};`));
+  assert.match(read('app.js'), new RegExp(`const SHELL_VERSION = ${shell.version};`));
   assert.ok(shell.files.includes('./src/isbn.js'));
   assert.ok(read('README.md').includes('only on Bul: openlibrary.org, ISBN only'));
 });

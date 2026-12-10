@@ -1,6 +1,6 @@
 # NotAl (kitap-alintilari)
 
-Book-quote app (job A-local): local logic and a PWA; network only on Bul: openlibrary.org, ISBN only (`docs/design-isbn.md` R61, R67). Design page: job O181, `tasarim.md` (v6 with the section 13 amendments).
+Book-quote app (job A-local): local logic and a PWA; network only on Bul: openlibrary.org, ISBN only; Drive yedeği: his own Apps Script address, the full zip (`docs/design-isbn.md` R61, R67; `docs/design-drive.md` R87). Design page: job O181, `tasarim.md` (v6 with the section 13 amendments).
 
 ## Setup (once per clone)
 

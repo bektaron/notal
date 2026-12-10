@@ -255,3 +255,42 @@ test('A3: the result line', () => {
   assert.equal(measureText(40, { ok: false, text: 'Zaman aşımı' }), '40 MB: Zaman aşımı');
 });
 
+
+// ---------- R87 sw.js and shell ----------
+function loadSw() {
+  const handlers = {};
+  let responded = 0;
+  const ctx = {
+    URL,
+    self: { location: { origin: 'https://app.test' }, addEventListener: (t, fn) => { handlers[t] = fn; } },
+    caches: { match: async () => null },
+    fetch: async () => 'net',
+  };
+  vm.runInNewContext(read('sw.js'), ctx);
+  const fire = (method, url) => {
+    responded = 0;
+    handlers.fetch({ request: { method, url }, respondWith: () => { responded++; } });
+    return responded;
+  };
+  return fire;
+}
+
+test('R87 / B10: sw.js leaves a request to another origin alone; same-origin GETs are still served', () => {
+  const fire = loadSw();
+  assert.equal(fire('GET', 'https://app.test/app.js'), 1);
+  assert.equal(fire('GET', 'https://app.test/'), 1);
+  assert.equal(fire('GET', URL_OK), 0);
+  assert.equal(fire('GET', 'https://openlibrary.org/isbn/1.json'), 0);
+  assert.equal(fire('GET', 'http://app.test/x'), 0); // another scheme is another origin
+  assert.equal(fire('POST', URL_OK), 0);
+});
+
+test('R87: shell 12 in shell.json, sw.js and app.js; src/drive.js listed; README names the Drive network use', () => {
+  const shell = JSON.parse(read('shell.json'));
+  assert.equal(shell.version, 12);
+  assert.match(read('sw.js'), /const VERSION = 12;/);
+  assert.match(read('app.js'), /const SHELL_VERSION = 12;/);
+  assert.ok(shell.files.includes('./src/drive.js'));
+  const readme = read('README.md');
+  assert.ok(readme.includes('Bul: openlibrary.org, ISBN only; Drive yedeği: his own Apps Script address, the full zip'));
+});

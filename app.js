@@ -16,7 +16,7 @@ import { ISBN_MSG, isbnForSave, toIsbn13, lookupIsbn, createRequests, fillPlan, 
 const NOTICE_R14 = 'Kayıtlar yalnız bu telefonda. Safari 7 gün hiç açılmazsa silebilir; dışa aktarıp yedekle.';
 const HINT_R18 = "Kameradan metin: klavyedeki simgeye bas. Simge yoksa Notlar'da tara, buraya yapıştır.";
 // B8: the shell version of this code; a test keeps it equal to shell.json.
-const SHELL_VERSION = 11;
+const SHELL_VERSION = 12;
 const MONTHS = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
 
 let storage;
