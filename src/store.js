@@ -5,6 +5,7 @@
 import { parseStore, makeQuote, serializeStore, isRealDate, validElement, isPicList } from './format.js';
 import { makeId } from './ids.js';
 import { bookKey, reconcileBooks } from './books.js';
+import { isbnFromField, toIsbn13 } from './isbn.js';
 
 export const STORE_KEY = 'kitap-alintilari.v1';
 export const BACKUP_KEY = 'kitap-alintilari.v1.yedek-surum1';
@@ -46,14 +47,36 @@ function isoNow(clock) {
 const readable = (list) => list.filter(validElement);
 const fit = (list, books) => reconcileBooks(readable(list), books, isRealDate);
 
+// ISBN R64: the ISBN travels beside the fields, never on a quote. undefined = not given (no change);
+// '' removes it; else the 13 digits of toIsbn13. Returns undefined, '', a 13-digit string, or null (invalid).
+function givenIsbn(opts) {
+  if (!opts || opts.isbn === undefined) return undefined;
+  return isbnFromField(opts.isbn);
+}
+function setIsbn(b, isbn) {
+  if (isbn === undefined) return;
+  if (isbn) b.isbn = isbn;
+  else delete b.isbn;
+}
+// ISBN R64: the ISBN of `isbn` differs from the entry of key `k` (an entry that is not there has none).
+function isbnChanged(books, k, isbn) {
+  if (isbn === undefined) return false;
+  const b = books.find((x) => x.key === k);
+  return ((b && b.isbn) || '') !== isbn;
+}
+
 // R27: a new book starts reading; a done book is reopened. Returns true when it reopened.
-function touchBook(books, q) {
+// ISBN R64: `isbn` (see givenIsbn) is set on a new and on an existing entry.
+function touchBook(books, q, isbn) {
   const k = bookKey(q);
   const b = books.find((x) => x.key === k);
   if (!b) {
-    books.push({ key: k, status: 'reading', opened: isRealDate(q.date) ? q.date : '', closed: '' });
+    const e = { key: k, status: 'reading', opened: isRealDate(q.date) ? q.date : '', closed: '' };
+    setIsbn(e, isbn);
+    books.push(e);
     return false;
   }
+  setIsbn(b, isbn);
   if (b.status === 'done') {
     b.status = 'reading';
     b.closed = '';
@@ -115,34 +138,49 @@ export function createStore(storage, { clock = () => new Date(), random } = {}) 
     return new Set(list.map((q) => (q && typeof q.id === 'string' ? q.id : '')));
   }
 
-  function add(fields) {
+  // ISBN R64: opts.isbn ('' removes, else an ISBN) goes to the entry of the quote's book; invalid writes nothing.
+  function add(fields, opts) {
+    const isbn = givenIsbn(opts);
+    if (isbn === null) return { ok: false, persisted: false, reason: 'isbn' };
     return commit((s) => {
       const id = makeId({ clock, random }, idsOf(s.list));
       const quote = makeQuote(fields, id, '');
       s.list.push(quote);
-      return { quote, reopened: touchBook(s.books, quote) };
+      return { quote, reopened: touchBook(s.books, quote, isbn) };
     });
   }
 
   // R22: an edit that changes nothing writes nothing. 13.5: a gone id is saved as a new entry with that id.
   // R27: the target book is touched; a source book left without quotes is dropped at the write (A4).
-  function update(id, fields) {
+  // ISBN R64: opts.isbn goes to the entry of the new key; a change of only the ISBN is a change (the quote
+  // itself is then left as it is, with no new `edited`).
+  function update(id, fields, opts) {
+    const isbn = givenIsbn(opts);
+    if (isbn === null) return { ok: false, persisted: false, reason: 'isbn' };
     const r = read();
     if (r.access && r.p.status === 'ok') {
       const cur = r.p.quotes.find((q) => q.id === id);
-      if (cur && sameFields(cur, fields)) return { ok: true, persisted: true, unchanged: true, quote: cur };
+      if (cur && sameFields(cur, fields) && !isbnChanged(fit(r.p.quotes, r.p.books ?? []), bookKey(cur), isbn)) {
+        return { ok: true, persisted: true, unchanged: true, quote: cur };
+      }
     }
     return commit((s) => {
       const i = s.list.findIndex((q) => q && q.id === id);
       if (i === -1) {
         const quote = makeQuote(fields, id, '');
         s.list.push(quote);
-        return { quote, recreated: true, reopened: touchBook(s.books, quote) };
+        return { quote, recreated: true, reopened: touchBook(s.books, quote, isbn) };
       }
-      if (sameFields(s.list[i], fields)) return { quote: s.list[i], unchanged: true };
+      if (sameFields(s.list[i], fields)) {
+        if (!isbnChanged(s.books, bookKey(s.list[i]), isbn)) return { quote: s.list[i], unchanged: true };
+        // review: an ISBN-only change sets the entry's isbn and never reopens a done book.
+        const b = s.books.find((x) => x.key === bookKey(s.list[i]));
+        if (b) setIsbn(b, isbn);
+        return { quote: s.list[i], reopened: false };
+      }
       const quote = makeQuote(fields, id, isoNow(clock), s.list[i]);
       s.list[i] = quote;
-      return { quote, reopened: touchBook(s.books, quote) };
+      return { quote, reopened: touchBook(s.books, quote, isbn) };
     });
   }
 
@@ -201,7 +239,18 @@ export function createStore(storage, { clock = () => new Date(), random } = {}) 
         if (before.has(k)) continue;
         s.books = s.books.filter((b) => b.key !== k);
         const fb = fileBooks.get(k);
-        if (fb) s.books.push({ key: k, status: fb.status, opened: str2(fb.opened), closed: fb.status === 'done' ? str2(fb.closed) : '' });
+        if (fb) {
+          const e = { key: k, status: fb.status, opened: str2(fb.opened), closed: fb.status === 'done' ? str2(fb.closed) : '' };
+          const isbn = toIsbn13(str2(fb.isbn)); // ISBN R65: a new entry takes a valid isbn
+          if (isbn) e.isbn = isbn;
+          s.books.push(e);
+        }
+      }
+      // ISBN R65: an existing entry without an isbn takes the file's valid one; one it has is never replaced.
+      for (const b of s.books) {
+        const fb = fileBooks.get(b.key);
+        const isbn = fb ? toIsbn13(str2(fb.isbn)) : null;
+        if (isbn && !(typeof b.isbn === 'string' && b.isbn)) b.isbn = isbn;
       }
       s.books = fit(s.list, s.books);
       const done = new Set(s.books.filter((b) => b.status === 'done').map((b) => b.key));

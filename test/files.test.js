@@ -39,11 +39,14 @@ test('13.2: no href, src or start_url starts with a slash', () => {
   for (const f of shell.files) assert.ok(!f.startsWith('/'), f);
 });
 
+// ISBN R61 / R67: the one exception is src/isbn.js, and there only the Open Library origin, once.
 test('R11: no URL outside the own origin in any shipped file', () => {
   for (const f of [...shell.files.map(toPath), 'sw.js', 'shell.json']) {
     if (f.endsWith('.png')) continue;
-    assert.ok(!/https?:\/\//i.test(read(f)), f);
+    const t = f === 'src/isbn.js' ? read(f).replace("'https://openlibrary.org'", "''") : read(f);
+    assert.ok(!/https?:\/\//i.test(t), f);
   }
+  assert.equal(read('src/isbn.js').split('https://').length, 2, 'one origin in src/isbn.js');
 });
 
 test('R24 manifest fields', () => {

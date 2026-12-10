@@ -225,11 +225,12 @@ test('R41 / R44 / B4 in the app: texts, two taps, revoke after 60 s', () => {
   assert.ok(draw.indexOf('navigator.share({ files: [z.file] })') > draw.indexOf('const share = () =>'));
 });
 
-test('B8: shell version 8 in shell.json, sw.js and app.js; new src files listed; the store is copied to yedek-s8 once', () => {
+test('B8: shell version (8 or later) in shell.json, sw.js and app.js; new src files listed; the store is copied to yedek-s8 once', () => {
   const shell = JSON.parse(read('shell.json'));
-  assert.equal(shell.version, 8);
-  assert.match(read('sw.js'), /const VERSION = 8;/);
-  assert.match(read('app.js'), /const SHELL_VERSION = 8;/);
+  const v = shell.version; // ISBN R67 raised it to 9 (test/isbn.test.js)
+  assert.ok(v >= 8);
+  assert.match(read('sw.js'), new RegExp(`const VERSION = ${v};`));
+  assert.match(read('app.js'), new RegExp(`const SHELL_VERSION = ${v};`));
   for (const f of ['./src/slug.js', './src/zipexport.js']) assert.ok(shell.files.includes(f), f);
   const m = new Map([[STORE_KEY, '{"version":2,"quotes":[],"books":[]}\n']]);
   const s = { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, v); } };

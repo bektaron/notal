@@ -31,7 +31,8 @@ export function bookKey(q) {
 
 // R26 / A4 / A8: the book entries that match `quotes`. Entries keep their order and the first entry of a key
 // wins; an entry whose book has no quote is dropped; a book without an entry is added as reading, opened on the
-// earliest real date of its quotes ("" if none). Pure: inputs are not changed.
+// earliest real date of its quotes ("" if none). Pure: inputs are not changed. ISBN R65: an entry keeps a
+// 13-digit string `isbn`; the key is written only when present.
 export function reconcileBooks(quotes, books, isRealDate) {
   const earliest = new Map();
   for (const q of quotes) {
@@ -45,7 +46,9 @@ export function reconcileBooks(quotes, books, isRealDate) {
   for (const b of books ?? []) {
     if (seen.has(b.key) || !earliest.has(b.key)) continue;
     seen.add(b.key);
-    out.push({ key: b.key, status: b.status, opened: b.opened || earliest.get(b.key), closed: b.closed });
+    const e = { key: b.key, status: b.status, opened: b.opened || earliest.get(b.key), closed: b.closed };
+    if (typeof b.isbn === 'string' && /^\d{13}$/.test(b.isbn)) e.isbn = b.isbn; // ISBN R65: only when present
+    out.push(e);
   }
   for (const [k, d] of earliest) {
     if (!seen.has(k)) out.push({ key: k, status: 'reading', opened: d, closed: '' });

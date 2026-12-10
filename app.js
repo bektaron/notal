@@ -1,4 +1,5 @@
-// UI of the local app (slice 2b). All text is set with textContent; no network, no third-party code.
+// UI of the local app (slice 2b). All text is set with textContent; no third-party code. Network only on Bul
+// (ISBN R61, src/isbn.js): openlibrary.org, ISBN only.
 import { createStore, backupOnce } from './src/store.js';
 import { validateInput, parseStore, picIds, addPic, MAX_PICS } from './src/format.js';
 import { parseTags } from './src/tags.js';
@@ -10,11 +11,12 @@ import { bookKey, openQuotes } from './src/books.js';
 import { readingChips, currentBook, doneBooks, groupByBook, groupByDate, groupByTag, flatten } from './src/views.js';
 import { createPicStore, idbBackend } from './src/picstore.js';
 import { buildZip, zipWanted, scopeBooks, readyText } from './src/zipexport.js';
+import { ISBN_MSG, isbnForSave, toIsbn13, lookupIsbn, createRequests, fillPlan, chipText, nextIsbn } from './src/isbn.js';
 
 const NOTICE_R14 = 'Kayıtlar yalnız bu telefonda. Safari 7 gün hiç açılmazsa silebilir; dışa aktarıp yedekle.';
 const HINT_R18 = "Kameradan metin: klavyedeki simgeye bas. Simge yoksa Notlar'da tara, buraya yapıştır.";
 // B8: the shell version of this code; a test keeps it equal to shell.json.
-const SHELL_VERSION = 8;
+const SHELL_VERSION = 9;
 const MONTHS = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
 
 let storage;
@@ -27,6 +29,9 @@ try {
 backupOnce(storage, SHELL_VERSION); // B8: before any write
 try { if (typeof indexedDB !== 'undefined') indexedDB.deleteDatabase('notal-deneme'); } catch { /* slice 1 test data only (B6) */ }
 const store = createStore(storage);
+const lookups = createRequests(); // ISBN R61
+const SEARCHING = 'Aranıyor…';
+let lastBul = 0; // the id of the newest Bul, so a dropped older answer leaves the newer note alone
 const picstore = createPicStore({ backend: idbBackend(), storage: typeof navigator !== 'undefined' ? navigator.storage : undefined });
 
 function today() {
@@ -39,11 +44,25 @@ function niceDate(s) {
   const [y, m, d] = s.split('-').map(Number);
   return m >= 1 && m <= 12 ? `${d} ${MONTHS[m - 1]} ${y}` : s;
 }
+// ISBN R63: the book entry of key k, or undefined.
+function bookEntry(k) {
+  return store.snapshot().books.find((x) => x.key === k);
+}
+// ISBN R63: a new form takes its book's ISBN ('' when the entry has none); isbnKey is the key it was set for,
+// isbnSrc where the value came from ('entry', 'own', or 'quote' for the edited quote's own book, R63 v4).
+// editKey: the edited quote's book key (edit() only).
+function withIsbn(f, editKey) {
+  f.isbnKey = bookKey(f);
+  f.editKey = editKey;
+  const n = nextIsbn('', 'entry', bookEntry(f.isbnKey), { editing: !!editKey, ownBook: true });
+  f.isbn = n.isbn; f.isbnSrc = n.src;
+  return f;
+}
 // R28: a new form starts with the book of the most recently saved quote while that book is reading.
 const blank = () => {
   const s = store.snapshot();
   const b = currentBook(s.quotes, s.books);
-  return { quote: '', title: b ? b.title : '', author: b ? b.author : '', page: '', note: '', tagsText: '', date: today(), pics: [], picsTouched: false };
+  return withIsbn({ quote: '', title: b ? b.title : '', author: b ? b.author : '', page: '', note: '', tagsText: '', date: today(), pics: [], picsTouched: false });
 };
 
 // R32: the list view is kept outside the data; unreadable or unwritable → Notlar (A11).
@@ -129,6 +148,7 @@ function render() {
 }
 
 function go(screen) {
+  lookups.cancel(); // ISBN R61: a screen change drops a pending answer
   if (S.editId) { S.editId = null; S.form = blank(); } // leaving or re-tapping the edit screen cancels the edit
   S.screen = screen;
   S.msg = '';
@@ -288,6 +308,33 @@ function yeni(body, dock) {
   const tags = bind(h('input', { class: 'f', type: 'text', 'data-tap': '', autocomplete: 'off', autocapitalize: 'off' }), 'tagsText');
   const date = bind(h('input', { class: 'f', type: 'date', 'data-tap': '' }), 'date');
   refs.title = title; refs.author = author;
+  // ISBN R60: a text field (so X can be typed) and Bul under Kitap and Yazar; R62's chip under them.
+  const isbn = h('input', { class: 'f grow', type: 'text', 'data-tap': '', inputmode: 'text', autocomplete: 'off', autocapitalize: 'characters', 'aria-label': 'ISBN' });
+  isbn.value = f.isbn;
+  const isbnChip = h('div', { class: 'chips' });
+  // ISBN R61: his typing makes a pending answer stale and its chip goes.
+  // ISBN R63: a typed value is his own.
+  // review: a dropped or cancelled lookup takes its progress note away (only while that note is shown).
+  const clearSearching = () => { if (refs.msg && refs.msg.textContent === SEARCHING) noteMsg(''); };
+  isbn.addEventListener('input', () => { f.isbn = isbn.value; f.isbnSrc = 'own'; lookups.cancel(); clearSearching(); isbnChip.replaceChildren(); });
+  // ISBN R63 (v3): whenever the form's book key changes, an entry's isbn is taken; else an `entry` value is
+  // emptied and an `own` value stays; v4: while editing, the quote's own ISBN stays on a key with no entry.
+  const syncIsbn = () => {
+    const k = bookKey(f);
+    if (k === f.isbnKey) return;
+    f.isbnKey = k;
+    const n = nextIsbn(f.isbn, f.isbnSrc, bookEntry(k), { editing: !!S.editId, ownBook: k === f.editKey }); // v4
+    f.isbnSrc = n.src;
+    if (n.isbn === f.isbn) return;
+    f.isbn = n.isbn; isbn.value = n.isbn;
+    lookups.cancel(); clearSearching(); isbnChip.replaceChildren();
+  };
+  // own: the ISBN in the field was used by Bul (an R62 fill or the Kullan chip), so it is his own.
+  const setBook = (t, a, own = false) => {
+    if (own) f.isbnSrc = 'own';
+    title.value = t; f.title = t; author.value = a; f.author = a;
+    syncIsbn();
+  };
   const tagChips = h('div', { class: 'chips' });
   const sugg = h('div', { class: 'chips' });
   refs.sugg = sugg;
@@ -299,9 +346,39 @@ function yeni(body, dock) {
       tap({ class: 'chip', onclick: () => {
         el.value = v; f[fld] = v;
         if (fld === 'title' && !author.value) { author.value = authorForTitle(allQuotes(), v); f.author = author.value; }
+        syncIsbn();
         drawSugg();
         drawBooks();
       } }, v)));
+  };
+  // ISBN R61 / R62: only on Bul. An answer is used only while it is the newest and the form is still on screen.
+  const find = async () => {
+    const v = toIsbn13(isbn.value);
+    isbnChip.replaceChildren();
+    if (!v) { lookups.cancel(); return setMsg(ISBN_MSG.invalid); }
+    const id = lookups.start();
+    lastBul = id;
+    noteMsg(SEARCHING);
+    const r = await lookupIsbn(v, { fetch: (url, init) => fetch(url, init) });
+    if (!lookups.live(id) || S.form !== f || S.screen !== 'yeni' || !isbn.isConnected) {
+      if (lastBul === id) clearSearching(); // a newer Bul keeps its own note
+      return;
+    }
+    if (r.status !== 'found') return setMsg(r.status === 'notfound' ? ISBN_MSG.notfound : ISBN_MSG.offline);
+    const p = fillPlan(f, r);
+    setBook(p.title, p.author, true);
+    if (p.chip) {
+      isbnChip.replaceChildren(tap({ class: 'chip', onclick: () => {
+        setBook(r.title || f.title, r.author || f.author, true);
+        isbnChip.replaceChildren();
+        drawSugg();
+        drawBooks();
+      } }, chipText(r)));
+    }
+    S.msg = '';
+    noteMsg(ISBN_MSG.found);
+    drawSugg();
+    drawBooks();
   };
   tags.addEventListener('input', drawTags);
   // R28 / A10: reading-book chips above Kaydet; suggestions (R16) only while title or author has focus.
@@ -311,13 +388,13 @@ function yeni(body, dock) {
     const cur = bookKey({ title: title.value, author: author.value });
     books.replaceChildren(...readingChips(openQuotes(s.quotes, s.books), s.books).map((b) =>
       tap({ class: 'chip' + (b.key === cur ? ' on' : ''), onclick: () => {
-        title.value = b.title; f.title = b.title; author.value = b.author; f.author = b.author;
+        setBook(b.title, b.author);
         drawBooks();
       } }, b.label)));
   };
   for (const [el, fld] of [[title, 'title'], [author, 'author']]) {
     el.addEventListener('focus', () => { S.field = fld; drawSugg(); });
-    el.addEventListener('input', () => { S.field = fld; drawSugg(); drawBooks(); });
+    el.addEventListener('input', () => { S.field = fld; syncIsbn(); drawSugg(); drawBooks(); });
     el.addEventListener('blur', () => setTimeout(() => {
       if (document.activeElement !== title && document.activeElement !== author) sugg.replaceChildren();
     }, 250));
@@ -334,7 +411,9 @@ function yeni(body, dock) {
     h('div', { class: 'hint' }, HINT_R18),
     h('div', { class: 'row2' },
       tap({ class: 'chip grow', onclick: () => { S.undo = quote.value; quote.value = joinLines(quote.value); f.quote = quote.value; } }, 'Satırları birleştir'), undoBtn),
-    field('Kitap', title), field('Yazar', author), field('Sayfa', page),
+    field('Kitap', title), field('Yazar', author),
+    field('ISBN', h('div', { class: 'row2' }, isbn, tap({ class: 'chip', 'data-action': 'bul', onclick: find }, 'Bul'))), isbnChip,
+    field('Sayfa', page),
     field('Not', note), pics, field('Etiketler', tags), tagChips, field('Tarih', date),
     S.editId ? tap({ class: 'btn sec', onclick: () => { S.editId = null; S.form = blank(); S.screen = 'liste'; render(); } }, 'Vazgeç') : '',
   );
@@ -349,11 +428,15 @@ function save() {
   if (f.picking) return setMsg('Görsel hazırlanıyor; bitince kaydet');
   const res = validateInput({ ...f, tags: parseTags(f.tagsText), pics: f.pics });
   if (!res.ok) return setMsg(res.errors.join(' '));
+  // ISBN R64: what is passed depends on the field's R63 source (isbnForSave); an invalid value blocks the save.
+  const isbn = isbnForSave(f.isbn, f.isbnSrc);
+  if (isbn === null) return setMsg(ISBN_MSG.invalid);
   // B2: the stored `pics`, malformed or not, stays. A quote gone from the store (13.5) keeps the form's pictures.
   const gone = S.editId && !store.snapshot().quotes.some((q) => q.id === S.editId);
   if (!f.picsTouched && !gone) delete res.fields.pics;
-  const r = S.editId ? store.update(S.editId, res.fields) : store.add(res.fields);
-  if (!r.ok) return setMsg('Kaydedilemedi: yer yok; dışa aktar');
+  const r = S.editId ? store.update(S.editId, res.fields, { isbn }) : store.add(res.fields, { isbn });
+  if (!r.ok) return setMsg(r.reason === 'isbn' ? ISBN_MSG.invalid : 'Kaydedilemedi: yer yok; dışa aktar');
+  lookups.cancel();
   const wasEdit = !!S.editId;
   S.editId = null; S.form = blank(); S.undo = null;
   S.msg = (r.persisted ? (r.unchanged ? 'Değişiklik yok' : 'Kaydedildi') : 'Bellekte tutuldu; dışa aktar') +
@@ -375,8 +458,9 @@ function card(q) {
 }
 
 function edit(q) {
+  lookups.cancel();
   S.editId = q.id;
-  S.form = { quote: q.quote, title: q.title, author: q.author ?? '', page: q.page ?? '', note: q.note, tagsText: q.tags.join(' '), date: q.date, pics: picIds(q), picsTouched: false };
+  S.form = withIsbn({ quote: q.quote, title: q.title, author: q.author ?? '', page: q.page ?? '', note: q.note, tagsText: q.tags.join(' '), date: q.date, pics: picIds(q), picsTouched: false }, bookKey(q));
   S.screen = 'yeni'; S.msg = ''; S.full = null;
   render();
 }

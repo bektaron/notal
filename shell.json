@@ -1,5 +1,5 @@
 {
-  "version": 8,
+  "version": 9,
   "files": [
     "./",
     "./index.html",
@@ -12,6 +12,7 @@
     "./src/export.js",
     "./src/format.js",
     "./src/ids.js",
+    "./src/isbn.js",
     "./src/lines.js",
     "./src/pics.js",
     "./src/picstore.js",
