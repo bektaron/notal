@@ -160,6 +160,29 @@ As in each slice. Before slice 2: md5 of `outputs/duzen-gunlugu.md` and `system/
 ## 10b. Next items (after this job)
 
 - **ISBN lookup** (FEL-11, 2026-12-09). His question: *"ISBN den kitap bilgilerini alabilioy rmusun? mesela 978-605-375-993-5"*; measured by hand the same day: Open Library returned "Biz", İthaki Yayınları, 2019, 248 pages, author in Cyrillic; Google Books refused (HTTP 429). Lead's objections: the phone would send data off the machine for the first time (the ISBN only; his word is needed); coverage of Turkish editions is unknown. First step: 3–5 of his ISBNs tried by hand to measure the hit rate, then a design page. His word on the order: *"Evet, sıraya al"*.
+  - **Hit-rate measurement (2026-12-10).** Four of his ISBNs; ground truth from the D&R product pages (barcode equals the ISBN on each).
+
+    | ISBN | D&R (truth) | Open Library `isbn/<n>.json` | Google Books |
+    |---|---|---|---|
+    | 9786254104107 | Anlam Haritaları: İnancın Mimarisi · Jordan B. Peterson · Pegasus · 824 p · 2024 | 404 | 429 |
+    | 9786254491849 | Gödel Kanıtlaması · Ernest Nagel · Alfa · 136 p · 2020 | title "Gödel Kanitlamasi" (ı lost) · Alfa · 136 p · author only as key · cover | 429 |
+    | 9786051711706 | Ben Bir Garip Döngüyüm · Douglas Hofstadter · Alfa · 2015 | title correct · Alfa · 510 p · translator İlkay A. Demir · author only as key · cover | 429 |
+    | 9786254495625 | Gödel Escher Bach · Douglas R. Hofstadter · Alfa · 896 p · 2023 | 404 | 429 |
+
+    Result: Open Library 2 of 4 (3 of 5 counting "Biz"), recent Turkish editions missing; the author name needs a second request (`/authors/<key>.json`); Turkish letters may be stripped. Google Books answered HTTP 429 to every request, from the agent and from this machine with curl: unusable without an API key. `search.json?isbn=` returns the English work, not the Turkish edition, so it is not a source for title or publisher. D&R had all four but is a shop page, not an API.
+  - **Shop sources (2026-12-10, his word: *"başka kaynaklara bak, bkm kitap, idefix, amazon vs"*).** Same four ISBNs, curl from this machine with `Origin: https://bektaron.github.io`.
+
+    | Source | Hits | Data quality | Phone can read it (CORS) |
+    |---|---|---|---|
+    | BKM Kitap `arama?q=<isbn>` | 4/4 | structured `"name"` fields: title, publisher, author, all with Turkish letters | no header → no |
+    | D&R `search?q=<isbn>` | 4/4 | redirects to the product page; barcode matches | no |
+    | Amazon.com.tr `s?k=<isbn>` | 2/4 (one HTTP 503) | search page | no |
+    | idefix | 0/4 | page is rendered by script; the raw HTML holds no result | no |
+    | Kitapyurdu | 0/4 | "ürün bulunamadı" | no |
+    | Open Library | 2/4 | see above | yes (`*`) |
+    | Google Books | — (429) | — | yes (own origin) |
+
+    Consequence: the phone, a page on github.io, can read only Open Library and Google Books. Shops send no CORS header, so a browser blocks the answer. A shop lookup is possible on the PC (no CORS there) or through a proxy server (new infrastructure outside the machine).
 
 ## 11. Audit results
 
