@@ -1,0 +1,97 @@
+# Design page — NotAl uploads its zip to his Google Drive by itself (v2)
+
+> **Türkçe özet.** Telefonda bir alıntı kaydettiğinde, düzenlediğinde ya da bir kitabı kapattığında
+> uygulama, bütün kayıtlarının zip'ini kendiliğinden senin Google Drive'ındaki `NotAl` klasörüne
+> yollar. Arada senin Google hesabında çalışan küçük bir köprü durur (Apps Script); telefonda
+> Google girişi yoktur. Köprüyü bir kez sen kurarsın: hazır kodu yapıştırıp yayınlarsın, verdiği
+> adresi telefonda Ayarlar'a yapıştırırsın, telefonun gösterdiği anahtarı köprüye yazarsın.
+> Drive'da gün başına tek dosya kalır (`notal-oto-2026-12-10.zip`); aynı gün yenisi gelince eskisi
+> Drive çöpüne gider (30 gün orada durur). Ayarlar'da "Drive: son gönderim …" satırı görünür;
+> internet yoksa ya da telefon kilitlenirse uygulama bir sonraki açılışta yeniden dener. PC'de
+> Google Drive masaüstü uygulaması klasörü indirir; "notal al" en yeni zip'i kopyalayarak alır,
+> Drive'dan hiçbir şey silmez. Elle paylaşım olduğu gibi kalır.
+
+Owner's words (FEL-12, 2026-12-10): *"Ben sürekli zip paylaşmak istmeiyorum , önce zip i telefona kaydeet sonra pc ye gönder bunlar uzun"* · offered A (one tap) and B (automatic): *"B: Tam otomatik"* · after the OneDrive measurement: *"Drive a koyalım"* · offered a bridge (Apps Script) or direct Drive with a tap about every hour: *"1: Apps Script köprüsü"*. Decision K-014.
+
+Path: code job order (estimate over one hour; data leaves the machine, by his word above). Estimate: about 6 hours, 3 slices.
+Base commits: `kitap-alintilari` `main` `3bb8540`; `felsefem` `8222f5d`.
+Files read: `app.js` (export modal 632–738, `ayarlar` 539–566, `save` 436), `src/zipexport.js`, `sw.js`, `shell.json`, `README.md`, `docs/design-v2.md` R11/§83, `docs/design-isbn.md` R61/R67, `.claude/skills/notal-al/SKILL.md`, `pc/lib/merge.mjs` (ledger 157–176, re-import 490–498).
+v2 answers the design audit (§8); its findings are cited as B1–B14.
+
+## 1. Goal
+
+He writes quotes on the phone and does nothing else; at the PC, "notal al" finds them. No share sheet, no save-to-phone step, no sign-in on the phone.
+
+## 2. Not in scope
+
+- Any lookup or upload other than the bridge; any Google sign-in on the phone.
+- Deleting files from Drive or from `resources/notal/` (his, by hand; a pruning plan is a later item, B3).
+- Downloading from Drive to the phone, or two-way sync.
+- Removing the manual export (stays as it is, the fallback).
+- Background upload while the app is closed (iOS gives a home-screen app no background run).
+- Job C (paused).
+
+## 3. Data, with measured source
+
+- D1. The zip: `buildZip` (`src/zipexport.js` 94) with all quotes and books, the same as Ayarlar's full export; its contents are what `notal-al.mjs` already reads (design-pc-import D1). One real zip with one quote and one cover: 114 734 bytes (`resources/notal/`). `makeZip` stamps the export time in every entry, so equal data gives a new md5 each time (B3): sends happen only on change (R83).
+- D2. Re-import (`pc/lib/merge.mjs`): a full zip imported again appends only quote ids the note lacks; a deleted quote's id stays in the ledger (420) and is not re-added; an edited quote appears once in the change report (494); a renamed book gives `kismi`, the zip stays in `inbox/`, and every later full zip hits the same case until the note's `notal` line is fixed (B4; skill step 7 already says what to tell him). The ledger reads every kept zip on every run (157–176), so `resources/notal/` grows by one full library per import run (B3).
+- D3. Network today: only `Bul` to openlibrary.org (README; design-isbn R61, R67). `index.html` has no Content-Security-Policy. `sw.js` 33–40 handles every GET, cross-origin ones included (B10).
+- D4. Bridge platform (Google Apps Script web app, "execute as me", "anyone"): `doPost(e)` gets the body in `e.postData.contents`; it answers through a 302 to `script.googleusercontent.com`. A `fetch` POST with `Content-Type: text/plain` and no custom header is a CORS simple request. `DriveApp.File.setContent` is text-only and would corrupt a zip (B1), so no file is updated in place. **Unmeasured** (A1, A3): that the answer is readable from his home-screen app; the POST size ceiling and the bridge's time for a large body. General figures only: about 50 MB per POST, 6 minutes per run.
+- D5. PC: Google Drive for desktop is installed (`C:/Program Files/Google/Drive File Stream`, 134.0.1.0) but not running and not mounted today (no drive letter, no process; measured 2026-12-10). Its folder path is measured once he has signed in (A2).
+- D6. OneDrive was dropped: a personal Microsoft account can no longer register an app without a directory (Microsoft breaking-changes page, June 2024).
+
+## 4. Rules
+
+- R80. **Bridge.** `bridge/Code.gs` in this repo, with no URL, key or name of his (the privacy scan runs on it; fixtures use fake values, B11). `doPost` takes JSON `{ key, name, data }` or `{ key, olcum: data }`:
+  - key compared in constant time with the script property `NOTAL_KEY`; wrong → `{ ok: false, why: 'anahtar' }`.
+  - `name` must match `^notal-oto-(\d{4}-\d{2}-\d{2})\.zip$` and its date must be today or yesterday in the script's time zone (Europe/Istanbul) (B6).
+  - `data` is base64; decoded bytes must start with `PK\x03\x04` and be at most the cap of R84 (B1).
+  - Folder: on first use the bridge creates `NotAl` in his Drive root and stores its id in the script property `NOTAL_FOLDER`; afterwards it opens it only by that id, never by name (B7).
+  - Write: create the new file, then move any older file of the same name in that folder to Drive's trash (kept 30 days: the earlier version stays recoverable, B1, B6).
+  - Answer `{ ok: true, bytes }`, or `{ ok: false, why }` with `why` in `anahtar` · `ad` · `tarih` · `zip` · `boyut`.
+  - `olcum` (A3): decodes and counts, writes nothing, answers `{ ok: true, bytes, ms }`.
+  - `doGet` answers `{ ok: true, notal: 1 }`.
+  - The script touches nothing in his Drive except that folder.
+- R81. **Setup, his steps, once.** script.google.com → new project → paste `Code.gs` → Project settings → Script properties → `NOTAL_KEY` = the key the phone shows (R82) → Deploy as web app, execute as me, access anyone → allow his own script on Google's "unverified app" screen → copy the `/exec` address into the phone. Written in Turkish in `docs/kurulum-drive.md`. The key also lives in the script's properties, so after a lost phone setting he copies it back from there (B8).
+- R82. **Settings on the phone.** Ayarlar gets a "Drive yedeği" section: address field, key line with a copy button, `Dene`, status line. The key is made on the phone (24 characters from `[A-Za-z0-9]`, `crypto.getRandomValues`), shown for copying, stored with the address in `localStorage` under `notal.drive`, plus a flag `notal.drive.kuruldu`. Neither appears in any export, zip or JSON. Empty address = off, nothing is ever sent.
+- R83. **When it sends.** A change = a quote saved, edited or deleted; a book closed or reopened. 20 s after the last change (one timer). Also when the app opens or comes back to the foreground (`visibilitychange` to visible), if a change is newer than the last good send: a frozen timer or a send cut off by locking is caught here (B9). Never two sends at once; a change during a send gives exactly one more send after it.
+- R84. **What it sends.** The full zip (D1) named `notal-oto-<local YYYY-MM-DD>.zip`, base64, in one POST, `credentials: 'omit'`, `referrerPolicy: 'no-referrer'`. Timeout 60 s plus 10 s per MB, at most 300 s. Cap: 30 MB of zip until A3 measures the ceiling, then the measured value minus a quarter; the number lives in one constant. Over the cap: not sent (B2).
+- R85. **Status line**, the full list (B12): `Drive yedeği kapalı` · `Drive: son gönderim 10 Aralık 14:32` · `Drive: gönderildi (doğrulanamadı)` (only if A1 fails, Objection 4) · `Drive: gönderilemedi (bağlantı yok), sonra denenecek` · `Drive: anahtar reddedildi` · `Drive: köprü reddetti (<why>)` · `Drive: zip çok büyük (<n> MB), elle paylaş` · `Drive: ayar kayboldu, adresi ve anahtarı yeniden gir` (flag set, setting gone, B8). Failures retry only on the next R83 trigger; no loop. Nothing on the main screens.
+- R86. **Dene.** A GET probe; shows `Bağlantı tamam` or the reason. Writes nothing.
+- R87. **Shell.** `sw.js`: a request to another origin is not intercepted (early return, B10). Shell version 12 in `shell.json`, `sw.js`, `app.js`; README's network line becomes "Bul: openlibrary.org, ISBN only; Drive yedeği: his own Apps Script address, the full zip".
+- R88. **PC, "notal al".** A second source next to Downloads: `<Drive folder>/NotAl/notal-oto-*.zip`, its path recorded in `shared-references/makine.md` by the root once measured (A2); until then the skill names it as missing in one line.
+  - Only the **newest** `notal-oto-*` file is taken per run: each is a full copy, so older ones add nothing (B3, B4).
+  - It must be unchanged in size and time for 60 s and pass `--dry-run` read in place, before it is **copied** (never moved: a move out of a sync folder deletes it from Drive) into `inbox/` (B5).
+  - A file whose md5 is already in `inbox/` or `resources/notal/` is skipped. A file that fails the dry run is not copied and is named in the reply.
+  - The rest of the skill is unchanged; the dry run's quote counts are shown as today, so a drop or a stranger's quotes are visible before the real run (B6).
+
+Named departures: design-v2 R11 ("no server") and the phone freeze of K-012 are lifted for this one feature by K-014. The bridge is his own script in his own account, not a server of this app.
+
+## 5. Objections (lead's)
+
+1. **Gain is small against what is added.** One tap saved; added: a key on the phone, a script in his account, a status to watch. He chose it knowing this (K-014).
+2. **A leaked address and key let someone write a forged zip** for today or yesterday into that folder, which "notal al" would import as quotes (B6). Limits: nothing can be read or deleted through the bridge; the replaced file stays in Drive's trash; the dry run shows counts before the real run; the key is changed by writing a new one on the phone and in the script.
+3. **Storage grows.** Drive: one file per active day, about 0.1 MB now, more with pictures. `resources/notal/`: one full library per "notal al" run, and the ledger reads all of them each run. Accepted now; a pruning item later, with his word.
+4. **A1 may fail.** If the home-screen app cannot read the bridge's answer, the send falls back to `mode: 'no-cors'` and the status says `gönderildi (doğrulanamadı)`; the PC import is then the only check.
+5. **Large libraries.** A library over the cap never uploads; the status says so and the manual export stays. Cellular sends of many MB may time out; they retry at the next trigger.
+6. **Google may change Apps Script terms**; the manual export stays as the fallback.
+
+## 6. Slices
+
+1. **Bridge, probe and measurement.** `bridge/Code.gs`, `docs/kurulum-drive.md`, Ayarlar section with address, key, `Dene`, and the `sw.js` early return (R80–R82, R86, R87). He installs the bridge. On his phone: `Dene` says `Bağlantı tamam` (A1); a hidden measurement row sends `olcum` bodies of 1, 10 and 40 MB, on Wi-Fi and on cellular, and the results are recorded here (A3). R84's cap is set from them. Old way: everything else unchanged.
+2. **Automatic send** (R83–R85). On his phone: save a quote, wait 20 s, the Drive file appears; save, lock the phone at once, unlock: the send happens; airplane mode gives the retry status; a second send the same day leaves one file and one in the trash.
+3. **PC side** (R88). He signs in to Google Drive for desktop (A2, his step); the root records the path in `makine.md`; "notal al" copies and imports a real `notal-oto-*` zip.
+
+Rollback: each slice is one commit in `kitap-alintilari`, reverted alone; slice 3 also one commit in `felsefem` (skill). On the phone, clearing the address turns the feature off without an update. The bridge is removed by him in script.google.com.
+
+## 7. Test
+
+- Node, phone side: name and local date; key length and alphabet; `notal.drive` never in `toJson`, the zip or the Markdown; base64 round-trip of a fixture zip; three changes give one send; a change during a send gives exactly one more; `visibilitychange` with a pending change sends; offline and timeout give the retry status and no loop; over the cap is not sent and says so; empty address sends nothing (fetch fake never called); lost setting with the flag set gives the R85 line; the timeout formula; `sw.js` leaves a cross-origin request alone.
+- Bridge (`Code.gs` run in Node with fakes for `DriveApp`, `PropertiesService`, `ContentService`, `Utilities`): wrong key; bad name; `../` and `/` in the name; a date two days old or tomorrow; data not starting with `PK`; over the cap; a real fixture zip written and its md5 equal after the round trip; second write of the same name leaves one file and trashes the old; folder found by stored id, not by name, with a decoy `NotAl` elsewhere; `olcum` writes nothing.
+- PC: newest-only choice among three `oto` files; a file changing size within 60 s is not copied; a truncated zip fails the dry run and is not copied; md5 skip; a renamed book, a deleted quote and an edited quote across two daily zips (B4).
+- Privacy scan passes with `bridge/` and the fixtures; full suite stays green (277 before).
+- On his phone: A1 and A3 in slice 1, the send in slice 2. On the PC: A2 and a real import in slice 3.
+
+## 8. Audit results
+
+Design audit, separate agent (Sonnet), 2026-12-10, read-only, verdict "pass with fixes" (B1 and B2 to settle before slice 2). Apps Script and iOS facts in it came from general knowledge, unmeasured, and are carried as assumptions A1 and A3. All fourteen taken into v2: B1 no in-place update; new file plus trash; `PK` and size checks; md5 round-trip test · B2 measurement in slice 1; cap from it; over-cap status · B3 growth stated, newest-only on the PC, sends only on change · B4 rename, delete and edit tested; newest-only · B5 60 s stability and dry run before copy · B6 date window, trash keeps the old file, dry-run counts, constant-time compare; Objection 2 rewritten · B7 folder by stored id · B8 lost-setting status, key recoverable from the script · B9 foreground trigger; lock test; timeout by size · B10 `sw.js` early return · B11 fake fixture values · B12 full status list · B13 large-body time in A3 · B14 key and probe kept, both cheap.
