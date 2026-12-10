@@ -1,5 +1,5 @@
 // Slice 1 of docs/design-drive.md, phone side: R82 (key, setting, address), R84 (timeout formula, cap),
-// R85 (slice-1 status lines), R86 (Dene probe), R87 (sw.js early return, shell 12) and the A3 measurement.
+// R85 (status lines), R86 (Dene probe), R87 (sw.js early return, shell). The A3 measurement tests left with the row.
 // Invented fixtures only; every request goes to a fake fetch, no test reaches the network.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import {
   DRIVE_KEY, DRIVE_FLAG, KEY_LEN, KEY_CHARS, MB, DRIVE_MAX_BYTES, DRIVE_MSG,
-  makeKey, validKey, validUrl, readSetting, writeSetting, sendTimeoutMs, toBase64, probe, measure, measureText, statusText,
+  makeKey, validKey, validUrl, readSetting, writeSetting, sendTimeoutMs, toBase64, probe, statusText,
 } from '../src/drive.js';
 import { createStore } from '../src/store.js';
 import { toJson, toMarkdown } from '../src/export.js';
@@ -221,61 +221,6 @@ test('R86: Dene reasons: bad address (no fetch), HTTP error, unreadable JSON, no
   assert.deepEqual(await probe(URL_OK, { fetch: slowBody, timeoutMs: 30 }), { ok: false, text: DRIVE_MSG.timeout });
 });
 
-// ---------- A3 measurement ----------
-test('A3: measure posts {key, olcum} as text/plain with the R84 timeout and reads {ok, bytes, ms}', async () => {
-  const seen = [];
-  let clock = 1000;
-  const fetchFn = async (u, init) => {
-    seen.push([u, init]);
-    clock += 2500;
-    const body = JSON.parse(init.body);
-    return res(200, JSON.stringify({ ok: true, bytes: Buffer.from(body.olcum, 'base64').length, ms: 812 }));
-  };
-  const r = await measure(URL_OK, KEY_OK, MB, { fetch: fetchFn, now: () => clock });
-  assert.deepEqual(r, { ok: true, bytes: MB, ms: 812, roundTripMs: 2500 });
-  const [u, init] = seen[0];
-  assert.equal(u, URL_OK);
-  assert.equal(init.method, 'POST');
-  assert.equal(init.credentials, 'omit');
-  assert.equal(init.referrerPolicy, 'no-referrer');
-  assert.deepEqual(init.headers, { 'Content-Type': 'text/plain;charset=utf-8' });
-  const body = JSON.parse(init.body);
-  assert.deepEqual(Object.keys(body).sort(), ['key', 'olcum']);
-  assert.equal(body.key, KEY_OK);
-  assert.equal(Buffer.from(body.olcum, 'base64').length, MB);
-});
-
-test('A3: measure uses sendTimeoutMs of the size unless told otherwise', async () => {
-  const seenTimers = [];
-  const realSet = globalThis.setTimeout;
-  globalThis.setTimeout = (fn, ms) => { seenTimers.push(ms); return realSet(() => {}, 0); };
-  try {
-    await measure(URL_OK, KEY_OK, 2 * MB, { fetch: async (u, i) => res(200, JSON.stringify({ ok: true, bytes: 2 * MB, ms: 1 })) });
-  } finally { globalThis.setTimeout = realSet; }
-  assert.ok(seenTimers.includes(sendTimeoutMs(2 * MB)), String(seenTimers));
-});
-
-test('A3: measure reasons: key refused, other refusal, short count, bad input, offline', async () => {
-  const answer = (o) => async () => res(200, JSON.stringify(o));
-  assert.deepEqual(await measure(URL_OK, KEY_OK, 10, { fetch: answer({ ok: false, why: 'anahtar' }) }), { ok: false, text: 'Anahtar reddedildi' });
-  assert.deepEqual(await measure(URL_OK, KEY_OK, 10, { fetch: answer({ ok: false, why: 'istek' }) }), { ok: false, text: 'Köprü reddetti (istek)' });
-  assert.deepEqual(await measure(URL_OK, KEY_OK, 10, { fetch: answer({ ok: false, why: '<b>x</b>' }) }), { ok: false, text: DRIVE_MSG.unreadable });
-  assert.deepEqual(await measure(URL_OK, KEY_OK, 10, { fetch: answer({ ok: true, bytes: 9, ms: 1 }) }), { ok: false, text: 'Köprü eksik saydı (9 bayt)' });
-  assert.deepEqual(await measure(URL_OK, KEY_OK, 10, { fetch: answer({ ok: true, bytes: 10, ms: 'x' }) }), { ok: false, text: DRIVE_MSG.unreadable });
-  let called = 0;
-  const count = async () => { called++; return res(200, '{}'); };
-  assert.deepEqual(await measure('abc', KEY_OK, 10, { fetch: count }), { ok: false, text: DRIVE_MSG.badUrl });
-  assert.deepEqual(await measure(URL_OK, 'kisa', 10, { fetch: count }), { ok: false, text: DRIVE_MSG.badKey });
-  assert.equal(called, 0);
-  assert.deepEqual(await measure(URL_OK, KEY_OK, 10, { fetch: async () => { throw new TypeError('x'); } }), { ok: false, text: DRIVE_MSG.offline });
-});
-
-test('A3: the result line', () => {
-  assert.equal(measureText(10, { ok: true, bytes: 10 * MB, ms: 1234, roundTripMs: 5678 }), '10 MB: köprü 10485760 bayt saydı, köprüde 1234 ms, toplam 5,7 s');
-  assert.equal(measureText(40, { ok: false, text: 'Zaman aşımı' }), '40 MB: Zaman aşımı');
-});
-
-
 // ---------- R87 sw.js and shell ----------
 function loadSw() {
   const handlers = {};
@@ -315,15 +260,18 @@ test('R87: shell 12 in shell.json, sw.js and app.js; src/drive.js listed; README
   assert.ok(readme.includes('Bul: openlibrary.org, ISBN only; Drive yedeği: his own Apps Script address, the full zip'));
 });
 
-test('R82 in the app: Ayarlar has the Drive yedeği section; the measurement row only with a saved address', () => {
+test('R82 in the app: Ayarlar has the Drive yedeği section; the A3 measurement row is gone', () => {
   const app = read('app.js');
   assert.ok(app.includes("from './src/drive.js'"));
   const start = app.indexOf('function ayarlar');
   const body = app.slice(start, app.indexOf('\n}\n', start));
   assert.ok(body.includes('driveSection()'));
   const d = app.slice(app.indexOf('function driveSection'), app.indexOf('\n}\n', app.indexOf('function driveSection')));
-  for (const t of ['Drive yedeği', 'Kopyala', 'Yeni anahtar', 'Dene', 'Kaydet', 'Ölçüm (geçici)', 'probe(', 'measure(', 'statusText(']) assert.ok(d.includes(t), t);
-  assert.match(d, /st\.status === 'on' \?/); // the measurement row
-  for (const n of ['1', '10', '40']) assert.ok(d.includes(n), n);
+  for (const t of ['Drive yedeği', 'Kopyala', 'Yeni anahtar', 'Dene', 'Kaydet', 'probe(', 'statusText(']) assert.ok(d.includes(t), t);
+  // A3 is measured (design-drive §8): the measurement row and its code leave in slice 2.
+  for (const t of ['Ölçüm', 'measure', 'olcum']) {
+    assert.ok(!app.includes(t), 'app.js: ' + t);
+    assert.ok(!read('src/drive.js').includes(t), 'src/drive.js: ' + t);
+  }
   assert.ok(!/https?:\/\//.test(read('src/drive.js')), 'no literal address in src/drive.js (R11 test)');
 });

@@ -13,7 +13,7 @@ import { readingChips, currentBook, doneBooks, groupByBook, groupByDate, groupBy
 import { createPicStore, idbBackend } from './src/picstore.js';
 import { buildZip, zipWanted, scopeBooks, readyText } from './src/zipexport.js';
 import { ISBN_MSG, isbnForSave, toIsbn13, lookupIsbn, createRequests, fillPlan, chipText, nextIsbn, metaOf, saveOpts, isbnLine, MARK_TITLE } from './src/isbn.js';
-import { DRIVE_MSG, readSetting, writeSetting, makeKey, statusText, probe, measure, measureText, MB } from './src/drive.js';
+import { DRIVE_MSG, readSetting, writeSetting, makeKey, statusText, probe } from './src/drive.js';
 
 const NOTICE_R14 = 'Kayıtlar yalnız bu telefonda. Safari 7 gün hiç açılmazsa silebilir; dışa aktarıp yedekle.';
 const HINT_R18 = "Kameradan metin: klavyedeki simgeye bas. Simge yoksa Notlar'da tara, buraya yapıştır.";
@@ -561,9 +561,8 @@ function ayarlar(body) {
       persistRow()));
 }
 
-// design-drive R82 (address, key, Kaydet), R85 (slice-1 status line), R86 (Dene) and the A3 measurement row
-// "Ölçüm (geçici)", shown only with a saved address. The logic is in src/drive.js; every request runs in the
-// background and its answer is written into this section. `said`: a note shown after a rebuild (Kaydet).
+// design-drive R82 (address, key, Kaydet), R85 (status line), R86 (Dene). The logic is in src/drive.js; every
+// request runs in the background and its answer is written into this section. `said`: a note shown after a rebuild (Kaydet).
 function driveSection(said = '') {
   let st = readSetting(storage);
   if (st.status === 'off' && !st.key) {
@@ -596,17 +595,6 @@ function driveSection(said = '') {
     say('Deneniyor…');
     try { say((await probe(url.value, { fetch: net })).text); } finally { busy = false; }
   };
-  const results = h('div', {});
-  const measureBtn = (n) => tap({ class: 'chip grow', onclick: async () => {
-    if (busy) return;
-    busy = true;
-    note.textContent = `${n} MB gönderiliyor…`;
-    try {
-      const r = await measure(st.url, st.key, n * MB, { fetch: net });
-      results.append(h('div', { class: 'hint' }, measureText(n, r)));
-      note.textContent = '';
-    } finally { busy = false; }
-  } }, `${n} MB`);
   const box = h('div', { class: 'set' },
     h('div', { class: 'row' }, 'Drive yedeği'),
     h('div', { class: 'row' }, h('div', { class: 'grow' },
@@ -616,11 +604,7 @@ function driveSection(said = '') {
         tap({ class: 'chip grow', onclick: () => { const k = makeKey(); if (k === null) { note.textContent = DRIVE_MSG.noRandom; return; } key.value = k; note.textContent = "Yeni anahtar: Kaydet'e bas, köprüdeki NOTAL_KEY'i de değiştir"; } }, 'Yeni anahtar'),
         tap({ class: 'chip grow', onclick: save }, 'Kaydet'),
         tap({ class: 'chip grow', onclick: dene }, 'Dene')),
-      line, note)),
-    st.status === 'on' ? h('div', { class: 'row' }, h('div', { class: 'grow' },
-      h('div', {}, 'Ölçüm (geçici)'),
-      h('div', { class: 'row2' }, ...[1, 10, 40].map(measureBtn)),
-      results)) : '');
+      line, note)));
   return box;
 }
 

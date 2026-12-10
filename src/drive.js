@@ -1,5 +1,5 @@
-// docs/design-drive.md slice 1: R82 the Drive setting and key, R84 the send timeout and cap (used by slice 2),
-// R85 the slice-1 status lines, R86 the Dene probe, and the A3 measurement. Pure: storage, fetch, random
+// docs/design-drive.md: R82 the Drive setting and key, R84 the send timeout and cap, R85 the status lines,
+// R86 the Dene probe. Pure: storage, fetch, random
 // source and clock are passed in, so node tests run this with fakes. The only address it talks to is the one
 // he saved: his own Apps Script web app.
 
@@ -166,31 +166,4 @@ export async function probe(url, { fetch: fetchFn, timeoutMs = PROBE_TIMEOUT_MS 
   if (r.status !== 'ok') return { ok: false, text: failText(r) };
   if (isObj(r.data) && r.data.ok === true && r.data.notal === 1) return { ok: true, text: DRIVE_MSG.ok };
   return { ok: false, text: DRIVE_MSG.notBridge };
-}
-
-// A3: posts `size` zero bytes as { key, olcum } (R80); the bridge decodes and counts, writing nothing.
-// Returns { ok: true, bytes, ms, roundTripMs } (ms: the bridge's own time) or { ok: false, text }.
-export async function measure(url, key, size, { fetch: fetchFn, now = () => Date.now(), timeoutMs } = {}) {
-  const u = validUrl(url);
-  if (!u) return { ok: false, text: DRIVE_MSG.badUrl };
-  if (!validKey(key)) return { ok: false, text: DRIVE_MSG.badKey };
-  const body = JSON.stringify({ key, olcum: toBase64(new Uint8Array(size)) });
-  const t0 = now();
-  const r = await request(fetchFn, u, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body },
-    timeoutMs ?? sendTimeoutMs(size));
-  const roundTripMs = now() - t0;
-  if (r.status !== 'ok') return { ok: false, text: failText(r) };
-  const d = r.data;
-  if (!isObj(d)) return { ok: false, text: DRIVE_MSG.unreadable };
-  if (d.ok === false && WHY.includes(d.why)) return { ok: false, text: d.why === 'anahtar' ? DRIVE_MSG.keyRefused : `Köprü reddetti (${d.why})` };
-  if (d.ok !== true || !Number.isInteger(d.bytes) || !Number.isFinite(d.ms)) return { ok: false, text: DRIVE_MSG.unreadable };
-  if (d.bytes !== size) return { ok: false, text: `Köprü eksik saydı (${d.bytes} bayt)` };
-  return { ok: true, bytes: d.bytes, ms: d.ms, roundTripMs };
-}
-
-// A3: the result line of one measurement button.
-export function measureText(sizeMb, r) {
-  if (!r.ok) return `${sizeMb} MB: ${r.text}`;
-  const s = (r.roundTripMs / 1000).toFixed(1).replace('.', ',');
-  return `${sizeMb} MB: köprü ${r.bytes} bayt saydı, köprüde ${r.ms} ms, toplam ${s} s`;
 }
