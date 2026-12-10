@@ -22,11 +22,17 @@ const ZIP = makeZip([
 
 // now: the fixed clock. 21:30 UTC on 10 Dec is 00:30 on 11 Dec in Istanbul (UTC+3), so a bridge that used
 // UTC instead of the zone would get the days wrong.
-function bridge({ now = '2026-12-10T21:30:00Z', key = KEY, folderProp = 'real' } = {}) {
+// lockRefuse: the script lock cannot be taken (another post holds it past the wait). hooks.beforeCreateFile and
+// hooks.beforeCreateFolder run inside the fakes, so a test can start a second post in the middle of the first.
+function bridge({ now = '2026-12-10T21:30:00Z', key = KEY, folderProp = 'real', lockRefuse = false } = {}) {
   const props = new Map();
   if (key !== null) props.set('NOTAL_KEY', key);
   if (folderProp !== null) props.set('NOTAL_FOLDER', folderProp);
-  const log = { byId: [], created: [], byName: 0, decodes: 0, zones: [] };
+  const log = { byId: [], created: [], byName: 0, decodes: 0, zones: [], waits: [], releases: 0, unlocked: 0 };
+  const lock = { held: false };
+  const hooks = {};
+  // Every Drive call made while the script lock is not held is counted.
+  const guard = () => { if (!lock.held) log.unlocked++; };
   let seq = 0;
   const folders = new Map();
   function makeFolder(id, name) {
@@ -36,14 +42,17 @@ function bridge({ now = '2026-12-10T21:30:00Z', key = KEY, folderProp = 'real' }
       getId: () => id,
       getName: () => name,
       createFile(blob) {
+        guard();
+        if (hooks.beforeCreateFile) { const h = hooks.beforeCreateFile; hooks.beforeCreateFile = null; h(); }
         const file = { id: 'file' + (++seq), name: blob.name, type: blob.type, bytes: blob.bytes, trashed: false };
         file.getId = () => file.id;
         file.getName = () => file.name;
-        file.setTrashed = (v) => { file.trashed = v; return file; };
+        file.setTrashed = (v) => { guard(); file.trashed = v; return file; };
         files.push(file);
         return file;
       },
       getFilesByName(n) {
+        guard();
         const list = files.filter((x) => x.name === n);
         let i = 0;
         return { hasNext: () => i < list.length, next: () => list[i++] };
@@ -55,10 +64,27 @@ function bridge({ now = '2026-12-10T21:30:00Z', key = KEY, folderProp = 'real' }
   makeFolder('real', 'NotAl');
   makeFolder('decoy', 'NotAl'); // a second folder of the same name elsewhere in his Drive
   const DriveApp = {
-    getFolderById(id) { log.byId.push(id); const f = folders.get(id); if (!f) throw new Error('No item with the given ID'); return f; },
-    createFolder(name) { log.created.push(name); return makeFolder('new' + (++seq), name); },
+    getFolderById(id) { guard(); log.byId.push(id); const f = folders.get(id); if (!f) throw new Error('No item with the given ID'); return f; },
+    createFolder(name) {
+      guard();
+      if (hooks.beforeCreateFolder) { const h = hooks.beforeCreateFolder; hooks.beforeCreateFolder = null; h(); }
+      log.created.push(name);
+      return makeFolder('new' + (++seq), name); },
     getFoldersByName() { log.byName++; return { hasNext: () => true, next: () => folders.get('decoy') }; },
     getFilesByName() { throw new Error('the bridge must not search his Drive'); },
+  };
+  // A script lock held by one post at a time. Node runs one post at a time, so a waitLock on a lock that is
+  // already held (a second post started inside the first) cannot wait and throws, as a timeout does.
+  const LockService = {
+    getScriptLock: () => ({
+      waitLock(ms) {
+        log.waits.push(ms);
+        if (lockRefuse || lock.held) throw new Error('Lock timeout: another process was holding the lock for too long.');
+        lock.held = true;
+      },
+      releaseLock() { if (lock.held) { lock.held = false; log.releases++; } },
+      hasLock: () => lock.held,
+    }),
   };
   const PropertiesService = {
     getScriptProperties: () => ({
@@ -89,12 +115,12 @@ function bridge({ now = '2026-12-10T21:30:00Z', key = KEY, folderProp = 'real' }
     constructor(...a) { if (a.length) super(...a); else super(NOW); }
     static now() { return NOW; }
   }
-  const ctx = { DriveApp, PropertiesService, ContentService, Utilities, Date: FixedDate };
+  const ctx = { DriveApp, LockService, PropertiesService, ContentService, Utilities, Date: FixedDate };
   vm.runInNewContext(SRC, ctx);
   const out = (o) => { assert.equal(o.mime, 'MIME_JSON'); return JSON.parse(o.content); };
   const raw = (contents) => out(ctx.doPost({ postData: { contents } }));
   const post = (obj) => raw(JSON.stringify(obj));
-  return { ctx, props, log, folders, post, raw, get: () => out(ctx.doGet({})) };
+  return { ctx, props, log, lock, hooks, folders, post, raw, get: () => out(ctx.doGet({})) };
 }
 
 const NAME = 'notal-oto-2026-12-11.zip';
@@ -248,4 +274,55 @@ test('R80 / A3: olcum decodes and counts, answers {ok, bytes, ms} and writes not
   assert.equal(b.props.has('NOTAL_FOLDER'), false);
   assert.deepEqual(b.post({ key: KEY, olcum: 'no base64!' }), { ok: false, why: 'istek' });
   assert.deepEqual(b.post({ key: KEY, olcum: 5 }), { ok: false, why: 'istek' });
+});
+
+test('R80: the folder lookup and the write run under the script lock, released after; waitLock is 30 s', () => {
+  const b = bridge();
+  assert.deepEqual(b.post({ key: KEY, name: NAME, data: b64(ZIP) }), { ok: true, bytes: ZIP.length });
+  assert.deepEqual(b.log.waits, [30000]);
+  assert.equal(b.log.unlocked, 0);
+  assert.equal(b.lock.held, false);
+  assert.equal(b.log.releases, 1);
+});
+
+test('R80: a lock that cannot be taken answers mesgul and writes nothing', () => {
+  const b = bridge({ lockRefuse: true, folderProp: null });
+  assert.deepEqual(b.post({ key: KEY, name: NAME, data: b64(ZIP) }), { ok: false, why: 'mesgul' });
+  assert.equal(b.folders.get('real').files.length, 0);
+  assert.equal(b.log.created.length, 0);
+  assert.equal(b.props.has('NOTAL_FOLDER'), false);
+  // A refusal before the lock (key, name, ...) does not wait for it.
+  assert.deepEqual(b.post({ key: 'x', name: NAME, data: b64(ZIP) }), { ok: false, why: 'anahtar' });
+  assert.equal(b.log.waits.length, 1);
+});
+
+test('R80: the lock is released when a Drive call throws', () => {
+  const b = bridge();
+  b.hooks.beforeCreateFile = () => { throw new Error('Drive quota'); };
+  assert.throws(() => b.post({ key: KEY, name: NAME, data: b64(ZIP) }), /Drive quota/);
+  assert.equal(b.lock.held, false);
+  assert.equal(b.log.releases, 1);
+  assert.deepEqual(b.post({ key: KEY, name: NAME, data: b64(ZIP) }), { ok: true, bytes: ZIP.length });
+});
+
+test('R80: two posts of the same name at once leave one live file, never none', () => {
+  const b = bridge();
+  const other = makeZip([{ name: 'notal.md', data: enc.encode('ikinci\n') }], new Date(2026, 11, 10, 10, 0, 0));
+  let second;
+  b.hooks.beforeCreateFile = () => { second = b.post({ key: KEY, name: NAME, data: b64(other) }); };
+  assert.deepEqual(b.post({ key: KEY, name: NAME, data: b64(ZIP) }), { ok: true, bytes: ZIP.length });
+  assert.deepEqual(second, { ok: false, why: 'mesgul' });
+  const live = b.folders.get('real').files.filter((f) => f.name === NAME && !f.trashed);
+  assert.equal(live.length, 1);
+  assert.equal(md5(live[0].bytes), md5(ZIP));
+});
+
+test('R80 / B7: two first-use posts at once create one NotAl folder', () => {
+  const b = bridge({ folderProp: null });
+  let second;
+  b.hooks.beforeCreateFolder = () => { second = b.post({ key: KEY, name: NAME, data: b64(ZIP) }); };
+  assert.equal(b.post({ key: KEY, name: NAME, data: b64(ZIP) }).ok, true);
+  assert.deepEqual(second, { ok: false, why: 'mesgul' });
+  assert.deepEqual(b.log.created, ['NotAl']);
+  assert.equal(b.folders.get(b.props.get('NOTAL_FOLDER')).files.length, 1);
 });

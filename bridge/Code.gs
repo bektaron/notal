@@ -41,10 +41,27 @@ function doPost(e) {
   if (bytes.length > MAX_BYTES) return answer_({ ok: false, why: 'boyut' });
   if (!isZip_(bytes)) return answer_({ ok: false, why: 'zip' });
 
+  // One post at a time from here on: two posts of the same name would each trash the other's file, and two
+  // first-use posts would each create a NotAl folder.
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(30000);
+  } catch (err) {
+    return answer_({ ok: false, why: 'mesgul' });
+  }
+  try {
+    return write_(req.name, bytes);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// Under the script lock: the new file is created, then every other file of that name is trashed.
+function write_(name, bytes) {
   var folder = folder_();
-  var file = folder.createFile(Utilities.newBlob(bytes, 'application/zip', req.name));
+  var file = folder.createFile(Utilities.newBlob(bytes, 'application/zip', name));
   var newId = file.getId();
-  var same = folder.getFilesByName(req.name);
+  var same = folder.getFilesByName(name);
   while (same.hasNext()) {
     var old = same.next();
     if (old.getId() !== newId) old.setTrashed(true);
