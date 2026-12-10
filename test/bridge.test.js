@@ -24,7 +24,7 @@ const ZIP = makeZip([
 // UTC instead of the zone would get the days wrong.
 // lockRefuse: the script lock cannot be taken (another post holds it past the wait). hooks.beforeCreateFile and
 // hooks.beforeCreateFolder run inside the fakes, so a test can start a second post in the middle of the first.
-function bridge({ now = '2026-12-10T21:30:00Z', key = KEY, folderProp = 'real', lockRefuse = false } = {}) {
+function bridge({ now = '2026-12-10T21:30:00Z', key = KEY, folderProp = 'real', lockRefuse = false, trashedFolder = null } = {}) {
   const props = new Map();
   if (key !== null) props.set('NOTAL_KEY', key);
   if (folderProp !== null) props.set('NOTAL_FOLDER', folderProp);
@@ -41,6 +41,8 @@ function bridge({ now = '2026-12-10T21:30:00Z', key = KEY, folderProp = 'real', 
       files,
       getId: () => id,
       getName: () => name,
+      // Drive hands back a trashed folder by id as if it were live; only isTrashed() tells.
+      isTrashed: () => id === trashedFolder,
       createFile(blob) {
         guard();
         if (hooks.beforeCreateFile) { const h = hooks.beforeCreateFile; hooks.beforeCreateFile = null; h(); }
@@ -323,6 +325,37 @@ test('R80 / B7: two first-use posts at once create one NotAl folder', () => {
   b.hooks.beforeCreateFolder = () => { second = b.post({ key: KEY, name: NAME, data: b64(ZIP) }); };
   assert.equal(b.post({ key: KEY, name: NAME, data: b64(ZIP) }).ok, true);
   assert.deepEqual(second, { ok: false, why: 'mesgul' });
+  assert.deepEqual(b.log.created, ['NotAl']);
+  assert.equal(b.folders.get(b.props.get('NOTAL_FOLDER')).files.length, 1);
+});
+
+test('R80 / B7: a stored folder id that Drive no longer finds answers klasor, writes nothing, keeps the id', () => {
+  const b = bridge({ folderProp: 'gone' });
+  assert.deepEqual(b.post({ key: KEY, name: NAME, data: b64(ZIP) }), { ok: false, why: 'klasor' });
+  assert.deepEqual(b.log.byId, ['gone']);
+  assert.equal(b.log.created.length, 0);
+  assert.equal(b.log.byName, 0);
+  assert.equal(b.props.get('NOTAL_FOLDER'), 'gone');
+  assert.equal(b.folders.get('real').files.length + b.folders.get('decoy').files.length, 0);
+  assert.equal(b.lock.held, false);
+});
+
+test('R80 / B7: a stored folder that is in the trash answers klasor and writes nothing into it', () => {
+  const b = bridge({ trashedFolder: 'real' });
+  assert.deepEqual(b.post({ key: KEY, name: NAME, data: b64(ZIP) }), { ok: false, why: 'klasor' });
+  assert.equal(b.folders.get('real').files.length, 0);
+  assert.equal(b.folders.get('decoy').files.length, 0);
+  assert.equal(b.log.created.length, 0);
+  assert.equal(b.log.byName, 0);
+  assert.equal(b.props.get('NOTAL_FOLDER'), 'real');
+  assert.equal(b.lock.held, false);
+});
+
+test('R80 / B7: after he deletes NOTAL_FOLDER, the next send makes a new NotAl (the documented recovery)', () => {
+  const b = bridge({ folderProp: 'gone' });
+  assert.equal(b.post({ key: KEY, name: NAME, data: b64(ZIP) }).why, 'klasor');
+  b.props.delete('NOTAL_FOLDER');
+  assert.deepEqual(b.post({ key: KEY, name: NAME, data: b64(ZIP) }), { ok: true, bytes: ZIP.length });
   assert.deepEqual(b.log.created, ['NotAl']);
   assert.equal(b.folders.get(b.props.get('NOTAL_FOLDER')).files.length, 1);
 });

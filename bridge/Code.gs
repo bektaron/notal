@@ -59,6 +59,7 @@ function doPost(e) {
 // Under the script lock: the new file is created, then every other file of that name is trashed.
 function write_(name, bytes) {
   var folder = folder_();
+  if (!folder) return answer_({ ok: false, why: 'klasor' });
   var file = folder.createFile(Utilities.newBlob(bytes, 'application/zip', name));
   var newId = file.getId();
   var same = folder.getFilesByName(name);
@@ -115,11 +116,21 @@ function isZip_(bytes) {
   return bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
 }
 
-// R80 / B7: created in his Drive root on first use, then opened only by its stored id.
+// R80 / B7: created in his Drive root on first use, then opened only by its stored id. A stored id that Drive
+// no longer finds, or a folder in the trash, gives null: the bridge never looks for NotAl by name and never
+// replaces the id itself; he deletes NOTAL_FOLDER to get a new folder (docs/kurulum-drive.md).
 function folder_() {
   var props = PropertiesService.getScriptProperties();
   var id = props.getProperty('NOTAL_FOLDER');
-  if (id) return DriveApp.getFolderById(id);
+  if (id) {
+    var found;
+    try {
+      found = DriveApp.getFolderById(id);
+    } catch (err) {
+      return null;
+    }
+    return found.isTrashed() ? null : found;
+  }
   var folder = DriveApp.createFolder(FOLDER_NAME);
   props.setProperty('NOTAL_FOLDER', folder.getId());
   return folder;

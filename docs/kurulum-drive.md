@@ -69,6 +69,9 @@ Kurulumu PC'de yapmak en kolayıdır. Yaklaşık 10 dakika sürer. Aşağıdaki 
 - **Bağlantı kurulamadı**: internet yok, ya da ana ekran uygulaması köprünün yanıtını okuyamıyor. İnternet
   varken de sürüyorsa bunu bana yaz; bu, tasarımdaki A1 sorusunun cevabıdır.
 - **Zaman aşımı**: bağlantı yavaş; Wi-Fi'de yeniden dene.
+- **Köprü reddetti (klasor)**: `NotAl` klasörü silinmiş ya da çöp kutusunda; köprü ona yazmaz. Adım 6'daki
+  **Komut dosyası özellikleri**'nde `NOTAL_FOLDER` satırını sil ve kaydet; bir sonraki gönderimde köprü
+  yeni bir `NotAl` klasörü açar.
 
 ## Anahtarı geri almak (telefondaki ayar kaybolursa)
 
